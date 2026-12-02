@@ -770,11 +770,13 @@ optMain(int argc, char **argv,
       errs() << Error << "\n";
       return 1;
     }
-    auto Options = codegen::InitTargetOptionsFromCodeGenFlags(ModuleTriple);
+    const auto &LibraryOptions = Context.getLibraryOptions();
+    auto Options = codegen::getTargetOptions(LibraryOptions, ModuleTriple);
     Options.MCOptions.ABIName = "huge-pm";
-    TM.reset(T->createTargetMachine(ModuleTriple, CPUStr, FeaturesStr, Options,
-                                    codegen::getExplicitRelocModel(),
-                                    M->getCodeModel(), GetCodeGenOptLevel()));
+    TM.reset(
+        T->createTargetMachine(ModuleTriple, CPUStr, FeaturesStr, Options,
+                               codegen::getExplicitRelocModel(LibraryOptions),
+                               M->getCodeModel(), GetCodeGenOptLevel()));
   }
 
   TargetOptions CodeGenFlagsOptions;
