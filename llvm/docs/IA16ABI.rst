@@ -18,7 +18,7 @@ Building the target
 Configure from the root of the LLVM source tree with CMake and Ninja::
 
   cmake -S llvm -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-    -DLLVM_ENABLE_PROJECTS='clang;lld' -DLLVM_TARGETS_TO_BUILD=X86 \
+    -DLLVM_ENABLE_PROJECTS='clang;lld' -DLLVM_TARGETS_TO_BUILD='X86;host' \
     -DLLVM_EXPERIMENTAL_TARGETS_TO_BUILD=IA16
   cmake --build build --target clang lld llc llvm-ia16-mz
   cmake --build build --target check-llvm check-clang check-lld
