@@ -1689,6 +1689,11 @@ Constant *llvm::ConstantFoldCastOperand(unsigned Opcode, Constant *C,
     llvm_unreachable("Missing case");
   case Instruction::PtrToAddr:
   case Instruction::PtrToInt:
+    // Preserve target-specific conversion and arithmetic semantics when the
+    // pointer representation is unstable (for example, normalized IA-16 huge
+    // pointers). Neither cast-pair elimination nor integer GEP folding applies.
+    if (DL.hasUnstableRepresentation(C->getType()))
+      break;
     if (auto *CE = dyn_cast<ConstantExpr>(C)) {
       Constant *FoldedValue = nullptr;
       // If the input is an inttoptr, eliminate the pair.  This requires knowing

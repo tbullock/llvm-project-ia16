@@ -2766,7 +2766,8 @@ Instruction *InstCombinerImpl::visitIntToPtr(IntToPtrInst &CI) {
       return P->hasOneUse() && isa<ICmpInst, PtrToIntInst>(*P->user_begin());
     return false;
   };
-  if (match(CI.getOperand(0),
+  if (!DL.hasUnstableRepresentation(CI.getType()) &&
+      match(CI.getOperand(0),
             m_OneUse(m_c_Add(m_PtrToIntSameSize(DL, m_Value(Base)),
                              m_Value(Offset)))) &&
       CI.getType()->getPointerAddressSpace() ==
@@ -2782,6 +2783,9 @@ Instruction *InstCombinerImpl::visitIntToPtr(IntToPtrInst &CI) {
 }
 
 Value *InstCombinerImpl::foldPtrToIntOrAddrOfGEP(Type *IntTy, Value *Ptr) {
+  // Arithmetic on an unstable pointer need not be arithmetic on its bits.
+  if (DL.hasUnstableRepresentation(Ptr->getType()))
+    return nullptr;
   // Look through chain of one-use GEPs.
   Type *PtrTy = Ptr->getType();
   SmallVector<GEPOperator *> GEPs;

@@ -209,6 +209,12 @@ static Instruction *simplifyAllocaArraySize(InstCombinerImpl &IC,
   if (isa<UndefValue>(AI.getArraySize()))
     return IC.replaceInstUsesWith(AI, PoisonValue::get(AI.getType()));
 
+  // IA-16 checks the complete allocation extent before narrowing SP. Its
+  // size_t is wider than the stack pointer; exposing a truncation here would
+  // erase overflow before target lowering can reject the request.
+  if (AI.getModule()->getTargetTriple().getArch() == Triple::ia16)
+    return nullptr;
+
   // Ensure that the alloca array size argument has type equal to the offset
   // size of the alloca() pointer, which, in the tyical case, is intptr_t,
   // so that any casting is exposed early.

@@ -5,11 +5,12 @@
 ; We should be able to fold almost everything in InstSimplify other than the final test which requries InstCombine
 ; RUN: opt -S -passes=instsimplify < %s | FileCheck %s --check-prefixes=ALL,CHECK,INSTSIMPLIFY
 ; RUN: opt -S -passes=instcombine < %s | FileCheck %s --check-prefixes=ALL,CHECK,INSTCOMBINE
-; Non-integral pointers limit certain transformations on pointers:
+; Unstable pointer representations preserve pointer arithmetic instead of
+; assuming the integer observation is a linear byte offset:
 ; RUN: sed -e 's/p:64:64:64:64/p:64:64:64:64-ni:1/g' %s | opt -S -passes=instsimplify | \
-; RUN:   FileCheck %s --check-prefixes=ALL,CHECK,INSTSIMPLIFY
+; RUN:   FileCheck %s --check-prefixes=ALL,NI,NI-INSTSIMPLIFY
 ; RUN: sed -e 's/p:64:64:64:64/p:64:64:64:64-ni:1/g' %s | opt -S -passes=instcombine | \
-; RUN:   FileCheck %s --check-prefixes=ALL,CHECK,INSTCOMBINE
+; RUN:   FileCheck %s --check-prefixes=ALL,NI,NI-INSTCOMBINE
 target datalayout = "p:64:64:64:64"
 
 declare void @use_i64(i64)
@@ -30,6 +31,12 @@ define i64 @constant_fold_ptrtoint_gep_nonzero() {
 ;
 ; INSTCOMBINE-LABEL: define {{[^@]+}}@constant_fold_ptrtoint_gep_nonzero() {
 ; INSTCOMBINE-NEXT:    ret i64 4936
+;
+; NI-INSTSIMPLIFY-LABEL: define {{[^@]+}}@constant_fold_ptrtoint_gep_nonzero() {
+; NI-INSTSIMPLIFY-NEXT:    ret i64 ptrtoint (ptr addrspace(1) getelementptr (i32, ptr addrspace(1) null, i64 1234) to i64)
+;
+; NI-INSTCOMBINE-LABEL: define {{[^@]+}}@constant_fold_ptrtoint_gep_nonzero() {
+; NI-INSTCOMBINE-NEXT:    ret i64 ptrtoint (ptr addrspace(1) getelementptr (i8, ptr addrspace(1) null, i64 4936) to i64)
 ;
   ret i64 ptrtoint (ptr addrspace(1) getelementptr (i32, ptr addrspace(1) null, i64 1234) to i64)
 }
@@ -53,6 +60,12 @@ define i64 @constant_fold_ptrtoint_gep_nonzero_inbounds() {
 ;
 ; INSTCOMBINE-LABEL: define {{[^@]+}}@constant_fold_ptrtoint_gep_nonzero_inbounds() {
 ; INSTCOMBINE-NEXT:    ret i64 4936
+;
+; NI-INSTSIMPLIFY-LABEL: define {{[^@]+}}@constant_fold_ptrtoint_gep_nonzero_inbounds() {
+; NI-INSTSIMPLIFY-NEXT:    ret i64 ptrtoint (ptr addrspace(1) getelementptr inbounds (i32, ptr addrspace(1) null, i64 1234) to i64)
+;
+; NI-INSTCOMBINE-LABEL: define {{[^@]+}}@constant_fold_ptrtoint_gep_nonzero_inbounds() {
+; NI-INSTCOMBINE-NEXT:    ret i64 ptrtoint (ptr addrspace(1) getelementptr inbounds nuw (i8, ptr addrspace(1) null, i64 4936) to i64)
 ;
   ret i64 ptrtoint (ptr addrspace(1) getelementptr inbounds (i32, ptr addrspace(1) null, i64 1234) to i64)
 }
@@ -104,6 +117,36 @@ define void @constant_fold_ptrtoint_of_gep_of_nullgep() {
 ; INSTCOMBINE-NEXT:    call void @use_i64(i64 0)
 ; INSTCOMBINE-NEXT:    ret void
 ;
+; NI-INSTSIMPLIFY-LABEL: define {{[^@]+}}@constant_fold_ptrtoint_of_gep_of_nullgep() {
+; NI-INSTSIMPLIFY-NEXT:    call void @use_i64(i64 ptrtoint (ptr addrspace(1) getelementptr inbounds (i8, ptr addrspace(1) null, i64 1234) to i64))
+; NI-INSTSIMPLIFY-NEXT:    call void @use_i64(i64 ptrtoint (ptr addrspace(1) getelementptr (i8, ptr addrspace(1) null, i64 1234) to i64))
+; NI-INSTSIMPLIFY-NEXT:    call void @use_i64(i64 ptrtoint (ptr addrspace(1) getelementptr inbounds (i8, ptr addrspace(1) null, i64 1234) to i64))
+; NI-INSTSIMPLIFY-NEXT:    call void @use_i64(i64 ptrtoint (ptr addrspace(1) getelementptr (i8, ptr addrspace(1) null, i64 1234) to i64))
+; NI-INSTSIMPLIFY-NEXT:    call void @use_i64(i64 ptrtoint (ptr addrspace(1) getelementptr inbounds (i8, ptr addrspace(1) null, i64 1234) to i64))
+; NI-INSTSIMPLIFY-NEXT:    call void @use_i64(i64 ptrtoint (ptr addrspace(1) getelementptr inbounds (i8, ptr addrspace(1) null, i64 1234) to i64))
+; NI-INSTSIMPLIFY-NEXT:    call void @use_i64(i64 ptrtoint (ptr addrspace(1) getelementptr (i8, ptr addrspace(1) null, i64 1234) to i64))
+; NI-INSTSIMPLIFY-NEXT:    call void @use_i64(i64 ptrtoint (ptr addrspace(1) getelementptr (i8, ptr addrspace(1) null, i64 1234) to i64))
+; NI-INSTSIMPLIFY-NEXT:    call void @use_i64(i64 ptrtoint (ptr addrspace(1) getelementptr inbounds (i8, ptr addrspace(1) getelementptr inbounds (i8, ptr addrspace(1) null, i64 -1), i64 1) to i64))
+; NI-INSTSIMPLIFY-NEXT:    call void @use_i64(i64 ptrtoint (ptr addrspace(1) getelementptr (i8, ptr addrspace(1) getelementptr inbounds (i8, ptr addrspace(1) null, i64 -1), i64 1) to i64))
+; NI-INSTSIMPLIFY-NEXT:    call void @use_i64(i64 ptrtoint (ptr addrspace(1) getelementptr inbounds (i8, ptr addrspace(1) getelementptr (i8, ptr addrspace(1) null, i64 -1), i64 1) to i64))
+; NI-INSTSIMPLIFY-NEXT:    call void @use_i64(i64 ptrtoint (ptr addrspace(1) getelementptr (i8, ptr addrspace(1) getelementptr (i8, ptr addrspace(1) null, i64 -1), i64 1) to i64))
+; NI-INSTSIMPLIFY-NEXT:    ret void
+;
+; NI-INSTCOMBINE-LABEL: define {{[^@]+}}@constant_fold_ptrtoint_of_gep_of_nullgep() {
+; NI-INSTCOMBINE-NEXT:    call void @use_i64(i64 ptrtoint (ptr addrspace(1) getelementptr inbounds nuw (i8, ptr addrspace(1) null, i64 1234) to i64))
+; NI-INSTCOMBINE-NEXT:    call void @use_i64(i64 ptrtoint (ptr addrspace(1) getelementptr (i8, ptr addrspace(1) null, i64 1234) to i64))
+; NI-INSTCOMBINE-NEXT:    call void @use_i64(i64 ptrtoint (ptr addrspace(1) getelementptr inbounds nuw (i8, ptr addrspace(1) null, i64 1234) to i64))
+; NI-INSTCOMBINE-NEXT:    call void @use_i64(i64 ptrtoint (ptr addrspace(1) getelementptr (i8, ptr addrspace(1) null, i64 1234) to i64))
+; NI-INSTCOMBINE-NEXT:    call void @use_i64(i64 ptrtoint (ptr addrspace(1) getelementptr inbounds nuw (i8, ptr addrspace(1) null, i64 1234) to i64))
+; NI-INSTCOMBINE-NEXT:    call void @use_i64(i64 ptrtoint (ptr addrspace(1) getelementptr inbounds nuw (i8, ptr addrspace(1) null, i64 1234) to i64))
+; NI-INSTCOMBINE-NEXT:    call void @use_i64(i64 ptrtoint (ptr addrspace(1) getelementptr (i8, ptr addrspace(1) null, i64 1234) to i64))
+; NI-INSTCOMBINE-NEXT:    call void @use_i64(i64 ptrtoint (ptr addrspace(1) getelementptr (i8, ptr addrspace(1) null, i64 1234) to i64))
+; NI-INSTCOMBINE-NEXT:    call void @use_i64(i64 0)
+; NI-INSTCOMBINE-NEXT:    call void @use_i64(i64 0)
+; NI-INSTCOMBINE-NEXT:    call void @use_i64(i64 0)
+; NI-INSTCOMBINE-NEXT:    call void @use_i64(i64 0)
+; NI-INSTCOMBINE-NEXT:    ret void
+;
   call void @use_i64(i64 ptrtoint (ptr addrspace(1) getelementptr inbounds (i8, ptr addrspace(1) null, i64 1234) to i64))
   call void @use_i64(i64 ptrtoint (ptr addrspace(1) getelementptr (i8, ptr addrspace(1) null, i64 1234) to i64))
   call void @use_i64(i64 ptrtoint (ptr addrspace(1) getelementptr inbounds (i8, ptr addrspace(1) null, i64 1234) to i64))
@@ -132,6 +175,9 @@ define i64 @fold_ptrtoint_nullgep_zero() {
 ; CHECK-LABEL: define {{[^@]+}}@fold_ptrtoint_nullgep_zero() {
 ; CHECK-NEXT:    ret i64 0
 ;
+; NI-LABEL: define {{[^@]+}}@fold_ptrtoint_nullgep_zero() {
+; NI-NEXT:    ret i64 0
+;
   %offset = add i64 0, 0
   %ptr = getelementptr i8, ptr addrspace(1) null, i64 %offset
   %ret = ptrtoint ptr addrspace(1) %ptr to i64
@@ -148,6 +194,9 @@ define i64 @fold_ptrtoint_nullgep_zero_inbounds() {
 ; CHECK-LABEL: define {{[^@]+}}@fold_ptrtoint_nullgep_zero_inbounds() {
 ; CHECK-NEXT:    ret i64 0
 ;
+; NI-LABEL: define {{[^@]+}}@fold_ptrtoint_nullgep_zero_inbounds() {
+; NI-NEXT:    ret i64 0
+;
   %offset = add i64 0, 0
   %ptr = getelementptr inbounds i8, ptr addrspace(1) null, i64 %offset
   %ret = ptrtoint ptr addrspace(1) %ptr to i64
@@ -163,6 +212,9 @@ define i64 @fold_ptrtoint_nullgep_nonzero() {
 ;
 ; CHECK-LABEL: define {{[^@]+}}@fold_ptrtoint_nullgep_nonzero() {
 ; CHECK-NEXT:    ret i64 1234
+;
+; NI-LABEL: define {{[^@]+}}@fold_ptrtoint_nullgep_nonzero() {
+; NI-NEXT:    ret i64 ptrtoint (ptr addrspace(1) getelementptr (i8, ptr addrspace(1) null, i64 1234) to i64)
 ;
   %offset = add i64 1234, 0
   %ptr = getelementptr i8, ptr addrspace(1) null, i64 %offset
@@ -181,6 +233,9 @@ define i64 @fold_ptrtoint_nullgep_nonzero_inbounds() {
 ;
 ; CHECK-LABEL: define {{[^@]+}}@fold_ptrtoint_nullgep_nonzero_inbounds() {
 ; CHECK-NEXT:    ret i64 1234
+;
+; NI-LABEL: define {{[^@]+}}@fold_ptrtoint_nullgep_nonzero_inbounds() {
+; NI-NEXT:    ret i64 ptrtoint (ptr addrspace(1) getelementptr inbounds nuw (i8, ptr addrspace(1) null, i64 1234) to i64)
 ;
   %offset = add i64 1234, 0
   %ptr = getelementptr inbounds i8, ptr addrspace(1) null, i64 %offset
@@ -205,6 +260,12 @@ define i64 @fold_ptrtoint_nullgep_variable(i64 %val) {
 ; INSTCOMBINE-LABEL: define {{[^@]+}}@fold_ptrtoint_nullgep_variable
 ; INSTCOMBINE-SAME: (i64 [[VAL:%.*]]) {
 ; INSTCOMBINE-NEXT:    ret i64 [[VAL]]
+;
+; NI-LABEL: define {{[^@]+}}@fold_ptrtoint_nullgep_variable
+; NI-SAME: (i64 [[VAL:%.*]]) {
+; NI-NEXT:    [[PTR:%.*]] = getelementptr i8, ptr addrspace(1) null, i64 [[VAL]]
+; NI-NEXT:    [[RET:%.*]] = ptrtoint ptr addrspace(1) [[PTR]] to i64
+; NI-NEXT:    ret i64 [[RET]]
 ;
   %ptr = getelementptr i8, ptr addrspace(1) null, i64 %val
   %ret = ptrtoint ptr addrspace(1) %ptr to i64
@@ -232,6 +293,13 @@ define i64 @fold_ptrtoint_nullgep_variable_known_nonzero(i64 %val) {
 ; INSTCOMBINE-NEXT:    [[NON_ZERO_OFFSET:%.*]] = or i64 [[VAL]], 1
 ; INSTCOMBINE-NEXT:    ret i64 [[NON_ZERO_OFFSET]]
 ;
+; NI-LABEL: define {{[^@]+}}@fold_ptrtoint_nullgep_variable_known_nonzero
+; NI-SAME: (i64 [[VAL:%.*]]) {
+; NI-NEXT:    [[NON_ZERO_OFFSET:%.*]] = or i64 [[VAL]], 1
+; NI-NEXT:    [[PTR:%.*]] = getelementptr i8, ptr addrspace(1) null, i64 [[NON_ZERO_OFFSET]]
+; NI-NEXT:    [[RET:%.*]] = ptrtoint ptr addrspace(1) [[PTR]] to i64
+; NI-NEXT:    ret i64 [[RET]]
+;
   %non_zero_offset = or i64 %val, 1
   %ptr = getelementptr i8, ptr addrspace(1) null, i64 %non_zero_offset
   %ret = ptrtoint ptr addrspace(1) %ptr to i64
@@ -255,6 +323,12 @@ define i64 @fold_ptrtoint_nullgep_variable_inbounds(i64 %val) {
 ; INSTCOMBINE-LABEL: define {{[^@]+}}@fold_ptrtoint_nullgep_variable_inbounds
 ; INSTCOMBINE-SAME: (i64 [[VAL:%.*]]) {
 ; INSTCOMBINE-NEXT:    ret i64 [[VAL]]
+;
+; NI-LABEL: define {{[^@]+}}@fold_ptrtoint_nullgep_variable_inbounds
+; NI-SAME: (i64 [[VAL:%.*]]) {
+; NI-NEXT:    [[PTR:%.*]] = getelementptr inbounds i8, ptr addrspace(1) null, i64 [[VAL]]
+; NI-NEXT:    [[RET:%.*]] = ptrtoint ptr addrspace(1) [[PTR]] to i64
+; NI-NEXT:    ret i64 [[RET]]
 ;
   %ptr = getelementptr inbounds i8, ptr addrspace(1) null, i64 %val
   %ret = ptrtoint ptr addrspace(1) %ptr to i64
@@ -281,6 +355,13 @@ define i64 @fold_ptrtoint_nullgep_variable_known_nonzero_inbounds(i64 %val) {
 ; INSTCOMBINE-SAME: (i64 [[VAL:%.*]]) {
 ; INSTCOMBINE-NEXT:    [[NON_ZERO_OFFSET:%.*]] = or i64 [[VAL]], 1
 ; INSTCOMBINE-NEXT:    ret i64 [[NON_ZERO_OFFSET]]
+;
+; NI-LABEL: define {{[^@]+}}@fold_ptrtoint_nullgep_variable_known_nonzero_inbounds
+; NI-SAME: (i64 [[VAL:%.*]]) {
+; NI-NEXT:    [[NON_ZERO_OFFSET:%.*]] = or i64 [[VAL]], 1
+; NI-NEXT:    [[PTR:%.*]] = getelementptr inbounds i8, ptr addrspace(1) null, i64 [[NON_ZERO_OFFSET]]
+; NI-NEXT:    [[RET:%.*]] = ptrtoint ptr addrspace(1) [[PTR]] to i64
+; NI-NEXT:    ret i64 [[RET]]
 ;
   %non_zero_offset = or i64 %val, 1
   %ptr = getelementptr inbounds i8, ptr addrspace(1) null, i64 %non_zero_offset
@@ -310,6 +391,21 @@ define i64 @fold_ptrtoint_nullgep_variable_known_nonzero_inbounds_multiple_indic
 ; INSTCOMBINE-NEXT:    [[RET:%.*]] = or i64 [[NON_ZERO_OFFSET]], 3
 ; INSTCOMBINE-NEXT:    ret i64 [[RET]]
 ;
+; NI-INSTSIMPLIFY-LABEL: define {{[^@]+}}@fold_ptrtoint_nullgep_variable_known_nonzero_inbounds_multiple_indices
+; NI-INSTSIMPLIFY-SAME: (i64 [[VAL:%.*]]) {
+; NI-INSTSIMPLIFY-NEXT:    [[NON_ZERO_OFFSET:%.*]] = or i64 [[VAL]], 1
+; NI-INSTSIMPLIFY-NEXT:    [[PTR:%.*]] = getelementptr inbounds [2 x i8], ptr addrspace(1) null, i64 [[NON_ZERO_OFFSET]], i32 1
+; NI-INSTSIMPLIFY-NEXT:    [[RET:%.*]] = ptrtoint ptr addrspace(1) [[PTR]] to i64
+; NI-INSTSIMPLIFY-NEXT:    ret i64 [[RET]]
+;
+; NI-INSTCOMBINE-LABEL: define {{[^@]+}}@fold_ptrtoint_nullgep_variable_known_nonzero_inbounds_multiple_indices
+; NI-INSTCOMBINE-SAME: (i64 [[VAL:%.*]]) {
+; NI-INSTCOMBINE-NEXT:    [[NON_ZERO_OFFSET:%.*]] = or i64 [[VAL]], 1
+; NI-INSTCOMBINE-NEXT:    [[PTR_SPLIT:%.*]] = getelementptr inbounds [2 x i8], ptr addrspace(1) null, i64 [[NON_ZERO_OFFSET]]
+; NI-INSTCOMBINE-NEXT:    [[PTR:%.*]] = getelementptr inbounds nuw i8, ptr addrspace(1) [[PTR_SPLIT]], i64 1
+; NI-INSTCOMBINE-NEXT:    [[RET:%.*]] = ptrtoint ptr addrspace(1) [[PTR]] to i64
+; NI-INSTCOMBINE-NEXT:    ret i64 [[RET]]
+;
   %non_zero_offset = or i64 %val, 1
   %ptr = getelementptr inbounds [2 x i8], ptr addrspace(1) null, i64 %non_zero_offset, i32 1
   %ret = ptrtoint ptr addrspace(1) %ptr to i64
@@ -336,6 +432,18 @@ define i64 @fold_ptrtoint_nullgep_i32_variable(i64 %val) {
 ; INSTCOMBINE-NEXT:    [[PTR_IDX:%.*]] = shl i64 [[VAL]], 2
 ; INSTCOMBINE-NEXT:    ret i64 [[PTR_IDX]]
 ;
+; NI-INSTSIMPLIFY-LABEL: define {{[^@]+}}@fold_ptrtoint_nullgep_i32_variable
+; NI-INSTSIMPLIFY-SAME: (i64 [[VAL:%.*]]) {
+; NI-INSTSIMPLIFY-NEXT:    [[PTR:%.*]] = getelementptr i32, ptr addrspace(1) null, i64 [[VAL]]
+; NI-INSTSIMPLIFY-NEXT:    [[RET:%.*]] = ptrtoint ptr addrspace(1) [[PTR]] to i64
+; NI-INSTSIMPLIFY-NEXT:    ret i64 [[RET]]
+;
+; NI-INSTCOMBINE-LABEL: define {{[^@]+}}@fold_ptrtoint_nullgep_i32_variable
+; NI-INSTCOMBINE-SAME: (i64 [[VAL:%.*]]) {
+; NI-INSTCOMBINE-NEXT:    [[PTR:%.*]] = getelementptr [4 x i8], ptr addrspace(1) null, i64 [[VAL]]
+; NI-INSTCOMBINE-NEXT:    [[RET:%.*]] = ptrtoint ptr addrspace(1) [[PTR]] to i64
+; NI-INSTCOMBINE-NEXT:    ret i64 [[RET]]
+;
   %ptr = getelementptr i32, ptr addrspace(1) null, i64 %val
   %ret = ptrtoint ptr addrspace(1) %ptr to i64
   ret i64 %ret
@@ -360,6 +468,19 @@ define i32 @fold_ptrtoint_nullgep_variable_trunc(i64 %val) {
 ; INSTCOMBINE-NEXT:    [[RET:%.*]] = trunc i64 [[VAL]] to i32
 ; INSTCOMBINE-NEXT:    ret i32 [[RET]]
 ;
+; NI-INSTSIMPLIFY-LABEL: define {{[^@]+}}@fold_ptrtoint_nullgep_variable_trunc
+; NI-INSTSIMPLIFY-SAME: (i64 [[VAL:%.*]]) {
+; NI-INSTSIMPLIFY-NEXT:    [[PTR:%.*]] = getelementptr i8, ptr addrspace(1) null, i64 [[VAL]]
+; NI-INSTSIMPLIFY-NEXT:    [[RET:%.*]] = ptrtoint ptr addrspace(1) [[PTR]] to i32
+; NI-INSTSIMPLIFY-NEXT:    ret i32 [[RET]]
+;
+; NI-INSTCOMBINE-LABEL: define {{[^@]+}}@fold_ptrtoint_nullgep_variable_trunc
+; NI-INSTCOMBINE-SAME: (i64 [[VAL:%.*]]) {
+; NI-INSTCOMBINE-NEXT:    [[PTR:%.*]] = getelementptr i8, ptr addrspace(1) null, i64 [[VAL]]
+; NI-INSTCOMBINE-NEXT:    [[TMP1:%.*]] = ptrtoint ptr addrspace(1) [[PTR]] to i64
+; NI-INSTCOMBINE-NEXT:    [[RET:%.*]] = trunc i64 [[TMP1]] to i32
+; NI-INSTCOMBINE-NEXT:    ret i32 [[RET]]
+;
   %ptr = getelementptr i8, ptr addrspace(1) null, i64 %val
   %ret = ptrtoint ptr addrspace(1) %ptr to i32
   ret i32 %ret
@@ -378,6 +499,12 @@ define i64 @fold_ptrtoint_zero_nullgep_of_nonzero_inbounds_nullgep() {
 ;
 ; CHECK-LABEL: define {{[^@]+}}@fold_ptrtoint_zero_nullgep_of_nonzero_inbounds_nullgep() {
 ; CHECK-NEXT:    ret i64 1234
+;
+; NI-INSTSIMPLIFY-LABEL: define {{[^@]+}}@fold_ptrtoint_zero_nullgep_of_nonzero_inbounds_nullgep() {
+; NI-INSTSIMPLIFY-NEXT:    ret i64 ptrtoint (ptr addrspace(1) getelementptr inbounds nuw (i8, ptr addrspace(1) null, i64 1234) to i64)
+;
+; NI-INSTCOMBINE-LABEL: define {{[^@]+}}@fold_ptrtoint_zero_nullgep_of_nonzero_inbounds_nullgep() {
+; NI-INSTCOMBINE-NEXT:    ret i64 ptrtoint (ptr addrspace(1) getelementptr (i8, ptr addrspace(1) null, i64 1234) to i64)
 ;
   %nonzero_offset = add i64 1234, 0
   %zero_offset = sub i64 %nonzero_offset, 1234
@@ -398,6 +525,9 @@ define i64 @fold_ptrtoint_nonzero_inbounds_nullgep_of_zero_noninbounds_nullgep()
 ;
 ; CHECK-LABEL: define {{[^@]+}}@fold_ptrtoint_nonzero_inbounds_nullgep_of_zero_noninbounds_nullgep() {
 ; CHECK-NEXT:    ret i64 1234
+;
+; NI-LABEL: define {{[^@]+}}@fold_ptrtoint_nonzero_inbounds_nullgep_of_zero_noninbounds_nullgep() {
+; NI-NEXT:    ret i64 ptrtoint (ptr addrspace(1) getelementptr inbounds nuw (i8, ptr addrspace(1) null, i64 1234) to i64)
 ;
   %nonzero_offset = add i64 1234, 0
   %zero_offset = sub i64 %nonzero_offset, 1234
@@ -431,6 +561,20 @@ define i64 @fold_complex_index_last_nonzero(i64 %x) local_unnamed_addr #0 {
 ; INSTCOMBINE-NEXT:  entry:
 ; INSTCOMBINE-NEXT:    ret i64 [[X]]
 ;
+; NI-INSTSIMPLIFY-LABEL: define {{[^@]+}}@fold_complex_index_last_nonzero
+; NI-INSTSIMPLIFY-SAME: (i64 [[X:%.*]]) local_unnamed_addr {
+; NI-INSTSIMPLIFY-NEXT:  entry:
+; NI-INSTSIMPLIFY-NEXT:    [[PTR:%.*]] = getelementptr inbounds [[STRUCT_S:%.*]], ptr addrspace(1) null, i64 0, i32 0, i64 0, i32 0, i64 [[X]]
+; NI-INSTSIMPLIFY-NEXT:    [[RET:%.*]] = ptrtoint ptr addrspace(1) [[PTR]] to i64
+; NI-INSTSIMPLIFY-NEXT:    ret i64 [[RET]]
+;
+; NI-INSTCOMBINE-LABEL: define {{[^@]+}}@fold_complex_index_last_nonzero
+; NI-INSTCOMBINE-SAME: (i64 [[X:%.*]]) local_unnamed_addr {
+; NI-INSTCOMBINE-NEXT:  entry:
+; NI-INSTCOMBINE-NEXT:    [[PTR:%.*]] = getelementptr inbounds i8, ptr addrspace(1) null, i64 [[X]]
+; NI-INSTCOMBINE-NEXT:    [[RET:%.*]] = ptrtoint ptr addrspace(1) [[PTR]] to i64
+; NI-INSTCOMBINE-NEXT:    ret i64 [[RET]]
+;
 entry:
   %ptr = getelementptr inbounds %struct.S, ptr addrspace(1) null, i64 0, i32 0, i64 0, i32 0, i64 %x
   %ret = ptrtoint ptr addrspace(1) %ptr to i64
@@ -458,6 +602,20 @@ define i64 @fold_complex_index_multiple_nonzero(i64 %x) local_unnamed_addr #0 {
 ; INSTCOMBINE-NEXT:    [[RET:%.*]] = add i64 [[X]], 96
 ; INSTCOMBINE-NEXT:    ret i64 [[RET]]
 ;
+; NI-INSTSIMPLIFY-LABEL: define {{[^@]+}}@fold_complex_index_multiple_nonzero
+; NI-INSTSIMPLIFY-SAME: (i64 [[X:%.*]]) local_unnamed_addr {
+; NI-INSTSIMPLIFY-NEXT:  entry:
+; NI-INSTSIMPLIFY-NEXT:    [[PTR:%.*]] = getelementptr inbounds [[STRUCT_S:%.*]], ptr addrspace(1) null, i64 1, i32 0, i64 1, i32 0, i64 [[X]]
+; NI-INSTSIMPLIFY-NEXT:    [[RET:%.*]] = ptrtoint ptr addrspace(1) [[PTR]] to i64
+; NI-INSTSIMPLIFY-NEXT:    ret i64 [[RET]]
+;
+; NI-INSTCOMBINE-LABEL: define {{[^@]+}}@fold_complex_index_multiple_nonzero
+; NI-INSTCOMBINE-SAME: (i64 [[X:%.*]]) local_unnamed_addr {
+; NI-INSTCOMBINE-NEXT:  entry:
+; NI-INSTCOMBINE-NEXT:    [[PTR:%.*]] = getelementptr i8, ptr addrspace(1) getelementptr (i8, ptr addrspace(1) null, i64 96), i64 [[X]]
+; NI-INSTCOMBINE-NEXT:    [[RET:%.*]] = ptrtoint ptr addrspace(1) [[PTR]] to i64
+; NI-INSTCOMBINE-NEXT:    ret i64 [[RET]]
+;
 entry:
   %ptr = getelementptr inbounds %struct.S, ptr addrspace(1) null, i64 1, i32 0, i64 1, i32 0, i64 %x
   %ret = ptrtoint ptr addrspace(1) %ptr to i64
@@ -475,6 +633,9 @@ define i64 @fold_ptrtoint_inbounds_nullgep_of_nonzero_inbounds_nullgep() {
 ;
 ; CHECK-LABEL: define {{[^@]+}}@fold_ptrtoint_inbounds_nullgep_of_nonzero_inbounds_nullgep() {
 ; CHECK-NEXT:    ret i64 1234
+;
+; NI-LABEL: define {{[^@]+}}@fold_ptrtoint_inbounds_nullgep_of_nonzero_inbounds_nullgep() {
+; NI-NEXT:    ret i64 ptrtoint (ptr addrspace(1) getelementptr inbounds nuw (i8, ptr addrspace(1) null, i64 1234) to i64)
 ;
   %nonzero_offset = add i64 1234, 0
   %zero_offset = sub i64 %nonzero_offset, 1234
@@ -504,6 +665,19 @@ define i64 @fold_ptrtoint_nullgep_array_one_var_1(i64 %x) {
 ; INSTCOMBINE-NEXT:    [[RET:%.*]] = add i64 [[PTR_SPLIT_IDX]], 6
 ; INSTCOMBINE-NEXT:    ret i64 [[RET]]
 ;
+; NI-INSTSIMPLIFY-LABEL: define {{[^@]+}}@fold_ptrtoint_nullgep_array_one_var_1
+; NI-INSTSIMPLIFY-SAME: (i64 [[X:%.*]]) {
+; NI-INSTSIMPLIFY-NEXT:    [[PTR:%.*]] = getelementptr [2 x i16], ptr addrspace(1) null, i64 [[X]], i64 3
+; NI-INSTSIMPLIFY-NEXT:    [[RET:%.*]] = ptrtoint ptr addrspace(1) [[PTR]] to i64
+; NI-INSTSIMPLIFY-NEXT:    ret i64 [[RET]]
+;
+; NI-INSTCOMBINE-LABEL: define {{[^@]+}}@fold_ptrtoint_nullgep_array_one_var_1
+; NI-INSTCOMBINE-SAME: (i64 [[X:%.*]]) {
+; NI-INSTCOMBINE-NEXT:    [[PTR_SPLIT:%.*]] = getelementptr [4 x i8], ptr addrspace(1) null, i64 [[X]]
+; NI-INSTCOMBINE-NEXT:    [[PTR:%.*]] = getelementptr i8, ptr addrspace(1) [[PTR_SPLIT]], i64 6
+; NI-INSTCOMBINE-NEXT:    [[RET:%.*]] = ptrtoint ptr addrspace(1) [[PTR]] to i64
+; NI-INSTCOMBINE-NEXT:    ret i64 [[RET]]
+;
   %ptr = getelementptr [2 x i16], ptr addrspace(1) null, i64 %x, i64 3
   %ret = ptrtoint ptr addrspace(1) %ptr to i64
   ret i64 %ret
@@ -527,6 +701,18 @@ define i64 @fold_ptrtoint_nullgep_array_one_var_2(i64 %x) {
 ; INSTCOMBINE-NEXT:    [[PTR_IDX:%.*]] = shl i64 [[X]], 1
 ; INSTCOMBINE-NEXT:    [[RET:%.*]] = add i64 [[PTR_IDX]], 28
 ; INSTCOMBINE-NEXT:    ret i64 [[RET]]
+;
+; NI-INSTSIMPLIFY-LABEL: define {{[^@]+}}@fold_ptrtoint_nullgep_array_one_var_2
+; NI-INSTSIMPLIFY-SAME: (i64 [[X:%.*]]) {
+; NI-INSTSIMPLIFY-NEXT:    [[PTR:%.*]] = getelementptr [2 x i16], ptr addrspace(1) null, i64 7, i64 [[X]]
+; NI-INSTSIMPLIFY-NEXT:    [[RET:%.*]] = ptrtoint ptr addrspace(1) [[PTR]] to i64
+; NI-INSTSIMPLIFY-NEXT:    ret i64 [[RET]]
+;
+; NI-INSTCOMBINE-LABEL: define {{[^@]+}}@fold_ptrtoint_nullgep_array_one_var_2
+; NI-INSTCOMBINE-SAME: (i64 [[X:%.*]]) {
+; NI-INSTCOMBINE-NEXT:    [[PTR:%.*]] = getelementptr [2 x i8], ptr addrspace(1) getelementptr (i8, ptr addrspace(1) null, i64 28), i64 [[X]]
+; NI-INSTCOMBINE-NEXT:    [[RET:%.*]] = ptrtoint ptr addrspace(1) [[PTR]] to i64
+; NI-INSTCOMBINE-NEXT:    ret i64 [[RET]]
 ;
   %ptr = getelementptr [2 x i16], ptr addrspace(1) null, i64 7, i64 %x
   %ret = ptrtoint ptr addrspace(1) %ptr to i64
@@ -552,6 +738,19 @@ define i64 @fold_ptrtoint_nested_array_two_vars(i64 %x, i64 %y) {
 ; INSTCOMBINE-NEXT:    [[PTR_IDX:%.*]] = shl i64 [[Y]], 1
 ; INSTCOMBINE-NEXT:    [[RET:%.*]] = add i64 [[PTR_SPLIT_IDX]], [[PTR_IDX]]
 ; INSTCOMBINE-NEXT:    ret i64 [[RET]]
+;
+; NI-INSTSIMPLIFY-LABEL: define {{[^@]+}}@fold_ptrtoint_nested_array_two_vars
+; NI-INSTSIMPLIFY-SAME: (i64 [[X:%.*]], i64 [[Y:%.*]]) {
+; NI-INSTSIMPLIFY-NEXT:    [[PTR:%.*]] = getelementptr [2 x i16], ptr addrspace(1) null, i64 [[X]], i64 [[Y]]
+; NI-INSTSIMPLIFY-NEXT:    [[RET:%.*]] = ptrtoint ptr addrspace(1) [[PTR]] to i64
+; NI-INSTSIMPLIFY-NEXT:    ret i64 [[RET]]
+;
+; NI-INSTCOMBINE-LABEL: define {{[^@]+}}@fold_ptrtoint_nested_array_two_vars
+; NI-INSTCOMBINE-SAME: (i64 [[X:%.*]], i64 [[Y:%.*]]) {
+; NI-INSTCOMBINE-NEXT:    [[PTR_SPLIT:%.*]] = getelementptr [4 x i8], ptr addrspace(1) null, i64 [[X]]
+; NI-INSTCOMBINE-NEXT:    [[PTR:%.*]] = getelementptr [2 x i8], ptr addrspace(1) [[PTR_SPLIT]], i64 [[Y]]
+; NI-INSTCOMBINE-NEXT:    [[RET:%.*]] = ptrtoint ptr addrspace(1) [[PTR]] to i64
+; NI-INSTCOMBINE-NEXT:    ret i64 [[RET]]
 ;
 
   %ptr = getelementptr [2 x i16], ptr addrspace(1) null, i64 %x, i64 %y
@@ -579,6 +778,19 @@ define i64 @fold_ptrtoint_nested_array_two_vars_plus_zero(i64 %x, i64 %y) {
 ; INSTCOMBINE-NEXT:    [[RET:%.*]] = add i64 [[PTR_SPLIT_IDX]], [[PTR_IDX]]
 ; INSTCOMBINE-NEXT:    ret i64 [[RET]]
 ;
+; NI-INSTSIMPLIFY-LABEL: define {{[^@]+}}@fold_ptrtoint_nested_array_two_vars_plus_zero
+; NI-INSTSIMPLIFY-SAME: (i64 [[X:%.*]], i64 [[Y:%.*]]) {
+; NI-INSTSIMPLIFY-NEXT:    [[PTR:%.*]] = getelementptr [2 x [2 x i16]], ptr addrspace(1) null, i64 [[X]], i64 [[Y]], i64 0
+; NI-INSTSIMPLIFY-NEXT:    [[RET:%.*]] = ptrtoint ptr addrspace(1) [[PTR]] to i64
+; NI-INSTSIMPLIFY-NEXT:    ret i64 [[RET]]
+;
+; NI-INSTCOMBINE-LABEL: define {{[^@]+}}@fold_ptrtoint_nested_array_two_vars_plus_zero
+; NI-INSTCOMBINE-SAME: (i64 [[X:%.*]], i64 [[Y:%.*]]) {
+; NI-INSTCOMBINE-NEXT:    [[PTR_SPLIT:%.*]] = getelementptr [8 x i8], ptr addrspace(1) null, i64 [[X]]
+; NI-INSTCOMBINE-NEXT:    [[PTR:%.*]] = getelementptr [4 x i8], ptr addrspace(1) [[PTR_SPLIT]], i64 [[Y]]
+; NI-INSTCOMBINE-NEXT:    [[RET:%.*]] = ptrtoint ptr addrspace(1) [[PTR]] to i64
+; NI-INSTCOMBINE-NEXT:    ret i64 [[RET]]
+;
   %ptr = getelementptr [2 x [2 x i16]], ptr addrspace(1) null, i64 %x, i64 %y, i64 0
   %ret = ptrtoint ptr addrspace(1) %ptr to i64
   ret i64 %ret
@@ -604,6 +816,20 @@ define i64 @fold_ptrtoint_nested_array_two_vars_plus_const(i64 %x, i64 %y) {
 ; INSTCOMBINE-NEXT:    [[TMP1:%.*]] = add i64 [[PTR_SPLIT_IDX]], [[PTR_SPLIT1_IDX]]
 ; INSTCOMBINE-NEXT:    [[RET:%.*]] = or disjoint i64 [[TMP1]], 2
 ; INSTCOMBINE-NEXT:    ret i64 [[RET]]
+;
+; NI-INSTSIMPLIFY-LABEL: define {{[^@]+}}@fold_ptrtoint_nested_array_two_vars_plus_const
+; NI-INSTSIMPLIFY-SAME: (i64 [[X:%.*]], i64 [[Y:%.*]]) {
+; NI-INSTSIMPLIFY-NEXT:    [[PTR:%.*]] = getelementptr [2 x [2 x i16]], ptr addrspace(1) null, i64 [[X]], i64 [[Y]], i64 1
+; NI-INSTSIMPLIFY-NEXT:    [[RET:%.*]] = ptrtoint ptr addrspace(1) [[PTR]] to i64
+; NI-INSTSIMPLIFY-NEXT:    ret i64 [[RET]]
+;
+; NI-INSTCOMBINE-LABEL: define {{[^@]+}}@fold_ptrtoint_nested_array_two_vars_plus_const
+; NI-INSTCOMBINE-SAME: (i64 [[X:%.*]], i64 [[Y:%.*]]) {
+; NI-INSTCOMBINE-NEXT:    [[PTR_SPLIT:%.*]] = getelementptr [8 x i8], ptr addrspace(1) null, i64 [[X]]
+; NI-INSTCOMBINE-NEXT:    [[PTR_SPLIT1:%.*]] = getelementptr [4 x i8], ptr addrspace(1) [[PTR_SPLIT]], i64 [[Y]]
+; NI-INSTCOMBINE-NEXT:    [[PTR:%.*]] = getelementptr i8, ptr addrspace(1) [[PTR_SPLIT1]], i64 2
+; NI-INSTCOMBINE-NEXT:    [[RET:%.*]] = ptrtoint ptr addrspace(1) [[PTR]] to i64
+; NI-INSTCOMBINE-NEXT:    ret i64 [[RET]]
 ;
   %ptr = getelementptr [2 x [2 x i16]], ptr addrspace(1) null, i64 %x, i64 %y, i64 1
   %ret = ptrtoint ptr addrspace(1) %ptr to i64
@@ -633,6 +859,21 @@ define i64 @fold_ptrtoint_nested_nullgep_array_variable_multiple_uses(i64 %x, i6
 ; INSTCOMBINE-NEXT:    call void @use_ptr(ptr addrspace(1) [[PTR]])
 ; INSTCOMBINE-NEXT:    [[RET:%.*]] = ptrtoint ptr addrspace(1) [[PTR]] to i64
 ; INSTCOMBINE-NEXT:    ret i64 [[RET]]
+;
+; NI-INSTSIMPLIFY-LABEL: define {{[^@]+}}@fold_ptrtoint_nested_nullgep_array_variable_multiple_uses
+; NI-INSTSIMPLIFY-SAME: (i64 [[X:%.*]], i64 [[Y:%.*]]) {
+; NI-INSTSIMPLIFY-NEXT:    [[PTR:%.*]] = getelementptr [2 x i16], ptr addrspace(1) null, i64 [[X]], i64 [[Y]]
+; NI-INSTSIMPLIFY-NEXT:    call void @use_ptr(ptr addrspace(1) [[PTR]])
+; NI-INSTSIMPLIFY-NEXT:    [[RET:%.*]] = ptrtoint ptr addrspace(1) [[PTR]] to i64
+; NI-INSTSIMPLIFY-NEXT:    ret i64 [[RET]]
+;
+; NI-INSTCOMBINE-LABEL: define {{[^@]+}}@fold_ptrtoint_nested_nullgep_array_variable_multiple_uses
+; NI-INSTCOMBINE-SAME: (i64 [[X:%.*]], i64 [[Y:%.*]]) {
+; NI-INSTCOMBINE-NEXT:    [[PTR_SPLIT:%.*]] = getelementptr [4 x i8], ptr addrspace(1) null, i64 [[X]]
+; NI-INSTCOMBINE-NEXT:    [[PTR:%.*]] = getelementptr [2 x i8], ptr addrspace(1) [[PTR_SPLIT]], i64 [[Y]]
+; NI-INSTCOMBINE-NEXT:    call void @use_ptr(ptr addrspace(1) [[PTR]])
+; NI-INSTCOMBINE-NEXT:    [[RET:%.*]] = ptrtoint ptr addrspace(1) [[PTR]] to i64
+; NI-INSTCOMBINE-NEXT:    ret i64 [[RET]]
 ;
   %ptr = getelementptr [2 x i16], ptr addrspace(1) null, i64 %x, i64 %y
   call void @use_ptr(ptr addrspace(1) %ptr)
