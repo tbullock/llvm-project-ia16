@@ -2,6 +2,7 @@
 ; RUN: not opt -passes=instrprof -instrprof-atomic-counter-update-all -S %s -o /dev/null 2>&1 | FileCheck %s --check-prefix=REJECT
 ; RUN: not opt -passes=instrprof -runtime-counter-relocation -S %s -o /dev/null 2>&1 | FileCheck %s --check-prefix=REJECT
 ; RUN: not opt -passes=instrprof -profile-correlate=binary -S %s -o /dev/null 2>&1 | FileCheck %s --check-prefix=REJECT
+; RUN: sed 's/addrspace(4) {/addrspace(4) sanitize_thread {/' %s | not opt -passes=instrprof -disable-output 2>&1 | FileCheck %s --check-prefix=REJECT
 ; CHECK: @__profc_work = private global [1 x i64] zeroinitializer
 ; CHECK: load i64
 ; CHECK: add i64

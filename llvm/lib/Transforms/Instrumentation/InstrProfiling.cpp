@@ -940,15 +940,18 @@ bool InstrLowerer::lower() {
         !Mode || !Mode->isZero() || (FP && FP->getString() != "soft"))
       return Reject(
           "IA-16 profiling requires real-mode small/medium and software FP");
-    if (isAtomic() || AtomicCounterUpdatePromoted || AtomicFirstCounter ||
+    if (Opts.atomic_counter_update_promoted || Opts.atomic_first_counter ||
         isSamplingEnabled() || isRuntimeCounterRelocationEnabled() ||
-        ProfileCorrelate != InstrProfCorrelator::NONE || IsCS ||
-        isIRPGOFlagSet(&M) || enablesValueProfiling(M))
+        Opts.profile_correlate || IsCS || isIRPGOFlagSet(&M) ||
+        enablesValueProfiling(M))
       return Reject(
           "IA-16 profiling supports single frontend counter updates only");
     for (Function &F : M) {
       for (Instruction &I : instructions(F)) {
         if (auto *Inc = dyn_cast<InstrProfCntrInstBase>(&I)) {
+          if (isAtomic(F))
+            return Reject(
+                "IA-16 profiling supports single frontend counter updates only");
           Attribute Features = F.getFnAttribute("target-features");
           if (F.hasFnAttribute("ia16-interrupt") ||
               F.hasFnAttribute("ia16-no-assume-ds-data") ||
