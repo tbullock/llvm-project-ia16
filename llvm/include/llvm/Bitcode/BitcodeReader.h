@@ -112,6 +112,7 @@ struct ParserCallbacks {
   struct BitcodeModuleInfo {
     std::string TargetTriple;
     bool HasModuleMetadata = false;
+    bool MetadataMayContainMarker = false;
   };
 
   /// Represents a module in a bitcode file.
@@ -174,8 +175,10 @@ struct ParserCallbacks {
     LLVM_ABI Expected<BitcodeLTOInfo> getLTOInfo();
 
     /// Scan this module's original triple and module-level metadata presence.
+    /// Optionally look for string fragments in the metadata without loading it.
     /// Unlike getLazyModule(), this also supports minimized ThinLTO input.
-    LLVM_ABI Expected<BitcodeModuleInfo> getModuleInfo();
+    LLVM_ABI Expected<BitcodeModuleInfo>
+    getModuleInfo(ArrayRef<StringRef> MetadataMarkers = {});
 
     /// Parse the specified bitcode buffer, returning the module summary index.
     LLVM_ABI Expected<std::unique_ptr<ModuleSummaryIndex>> getSummary();

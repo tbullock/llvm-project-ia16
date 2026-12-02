@@ -80,10 +80,14 @@ TEST(BitReaderTest, ModuleInfoWithoutIRDeserialization) {
     auto Modules = getBitcodeModuleList(MemoryBufferRef(Buffer, "test"));
     ASSERT_TRUE(bool(Modules));
     ASSERT_EQ(Modules->size(), 1u);
-    auto Info = Modules->front().getModuleInfo();
+    auto Info = Modules->front().getModuleInfo({"test.flag"});
     ASSERT_TRUE(bool(Info));
     EXPECT_EQ(Info->TargetTriple, Triple);
     EXPECT_EQ(Info->HasModuleMetadata, Metadata);
+    EXPECT_EQ(Info->MetadataMayContainMarker, Metadata);
+    auto NoMatch = Modules->front().getModuleInfo({"unrelated.flag"});
+    ASSERT_TRUE(bool(NoMatch));
+    EXPECT_FALSE(NoMatch->MetadataMayContainMarker);
   };
   SmallString<1024> Full;
   raw_svector_ostream FullOS(Full);

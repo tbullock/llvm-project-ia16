@@ -9056,7 +9056,48 @@ getEnableSplitLTOUnitAndUnifiedFlag(BitstreamCursor &Stream, unsigned ID) {
   llvm_unreachable("Exit infinite loop");
 }
 
-Expected<BitcodeModuleInfo> BitcodeModule::getModuleInfo() {
+static Expected<bool> metadataMayContainMarker(BitstreamCursor Stream,
+                                               ArrayRef<StringRef> Markers) {
+  if (Error Err = Stream.EnterSubBlock(bitc::METADATA_BLOCK_ID))
+    return std::move(Err);
+
+  SmallVector<uint64_t, 64> Record;
+  while (true) {
+    BitstreamEntry Entry;
+    if (Error Err = Stream.advanceSkippingSubblocks().moveInto(Entry))
+      return std::move(Err);
+    if (Entry.Kind == BitstreamEntry::EndBlock)
+      return false;
+    if (Entry.Kind != BitstreamEntry::Record)
+      return error("Malformed metadata block");
+
+    uint64_t RecordBit = Stream.GetCurrentBitNo();
+    Expected<unsigned> Code = Stream.skipRecord(Entry.ID);
+    if (!Code)
+      return Code.takeError();
+    if (*Code != bitc::METADATA_STRINGS && *Code != bitc::METADATA_STRING_OLD)
+      continue;
+    if (Error Err = Stream.JumpToBit(RecordBit))
+      return std::move(Err);
+
+    StringRef Blob;
+    Record.clear();
+    if (auto ReadCode = Stream.readRecord(Entry.ID, Record, &Blob); !ReadCode)
+      return ReadCode.takeError();
+    std::string LegacyString;
+    if (*Code == bitc::METADATA_STRING_OLD) {
+      LegacyString.assign(Record.begin(), Record.end());
+      Blob = LegacyString;
+    }
+    if (llvm::any_of(Markers, [Blob](StringRef Marker) {
+          return Blob.contains(Marker);
+        }))
+      return true;
+  }
+}
+
+Expected<BitcodeModuleInfo>
+BitcodeModule::getModuleInfo(ArrayRef<StringRef> MetadataMarkers) {
   BitstreamCursor Stream(Buffer);
   if (Error Err = Stream.JumpToBit(ModuleBit))
     return std::move(Err);
@@ -9075,8 +9116,15 @@ Expected<BitcodeModuleInfo> BitcodeModule::getModuleInfo() {
     case BitstreamEntry::EndBlock:
       return Info;
     case BitstreamEntry::SubBlock:
-      if (Entry.ID == bitc::METADATA_BLOCK_ID)
+      if (Entry.ID == bitc::METADATA_BLOCK_ID) {
         Info.HasModuleMetadata = true;
+        if (!MetadataMarkers.empty() && !Info.MetadataMayContainMarker) {
+          auto Match = metadataMayContainMarker(Stream, MetadataMarkers);
+          if (!Match)
+            return Match.takeError();
+          Info.MetadataMayContainMarker = *Match;
+        }
+      }
       if (Error Err = Stream.SkipBlock())
         return std::move(Err);
       break;

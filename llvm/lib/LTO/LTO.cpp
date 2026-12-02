@@ -646,14 +646,13 @@ Expected<std::unique_ptr<InputFile>> InputFile::create(MemoryBufferRef Object) {
   // module merge can conceal a protected huge identity on another target.
   for (BitcodeModule &BM : FOrErr->Mods) {
     std::string &RuntimeIdentity = File->IA16RuntimeIdentities.emplace_back();
-    Expected<BitcodeModuleInfo> Info = BM.getModuleInfo();
+    Expected<BitcodeModuleInfo> Info = BM.getModuleInfo({"ia16-", "huge-pm"});
     if (!Info)
       return Info.takeError();
-    if (!Info->HasModuleMetadata &&
+    if (!Info->MetadataMayContainMarker &&
         Triple(Info->TargetTriple).getArch() != Triple::ia16) {
       // Minimized ThinLTO records are not full IR and omit module flags.
-      // No metadata means there is no hidden ABI identity to inspect.
-      if (Info->TargetTriple.empty() &&
+      if (!Info->HasModuleMetadata && Info->TargetTriple.empty() &&
           Triple(File->TargetTriple).getArch() == Triple::ia16)
         return createStringError(
             inconvertibleErrorCode(),
