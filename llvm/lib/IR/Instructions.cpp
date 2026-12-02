@@ -3108,7 +3108,8 @@ unsigned CastInst::isEliminableCastPair(Instruction::CastOps firstOp,
       return Instruction::ZExt;
     case 11: {
       // inttoptr, ptrtoint/ptrtoaddr -> integer cast
-      if (!DL)
+      // An unstable representation may change during the pointer conversion.
+      if (!DL || DL->hasUnstableRepresentation(MidTy))
         return 0;
       unsigned MidSize = secondOp == Instruction::PtrToAddr
                              ? DL->getAddressSizeInBits(MidTy)

@@ -21,7 +21,9 @@ class MCExpr;
 
 class X86InstPrinterCommon : public MCInstPrinter {
 public:
-  using MCInstPrinter::MCInstPrinter;
+  X86InstPrinterCommon(const MCAsmInfo &MAI, const MCInstrInfo &MII,
+                       const MCRegisterInfo &MRI, bool IsIA16 = false)
+      : MCInstPrinter(MAI, MII, MRI), IsIA16(IsIA16) {}
 
   virtual void printExprOperand(raw_ostream &OS, const MCExpr &E);
   virtual void printOperand(const MCInst *MI, unsigned OpNo, raw_ostream &O) = 0;
@@ -36,6 +38,7 @@ public:
                      raw_ostream &O);
 
 protected:
+  const bool IsIA16;
   void printInstFlags(const MCInst *MI, raw_ostream &O,
                       const MCSubtargetInfo &STI);
   void printOptionalSegReg(const MCInst *MI, unsigned OpNo, raw_ostream &O);

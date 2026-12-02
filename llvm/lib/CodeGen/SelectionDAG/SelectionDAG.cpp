@@ -10381,6 +10381,23 @@ std::pair<SDValue, SDValue> SelectionDAG::getStrstr(SDValue Chain,
                                      RTLIB::STRSTR, this, TLI);
 }
 
+// Memory libcalls use the C size_t ABI, which need not match AS0 pointers.
+// In particular IA-16 v0.4 uses a 32-bit count with 16-bit near pointers.
+static Type *getMemoryLibcallSizeType(SelectionDAG &DAG) {
+  const Module &M = *DAG.getMachineFunction().getFunction().getParent();
+  if (Triple(M.getTargetTriple()).getArch() != Triple::ia16)
+    return DAG.getDataLayout().getIntPtrType(*DAG.getContext());
+  return IntegerType::get(*DAG.getContext(), DAG.getLibInfo().getSizeTSize(M));
+}
+
+static SDValue getMemoryLibcallSize(SelectionDAG &DAG, SDValue Size,
+                                    const SDLoc &DL) {
+  if (DAG.getTarget().getTargetTriple().getArch() != Triple::ia16)
+    return Size;
+  EVT VT = EVT::getEVT(getMemoryLibcallSizeType(DAG));
+  return DAG.getZExtOrTrunc(Size, DL, VT);
+}
+
 std::pair<SDValue, SDValue> SelectionDAG::getMemccpy(SDValue Chain,
                                                      const SDLoc &dl,
                                                      SDValue Dst, SDValue Src,
@@ -10392,7 +10409,7 @@ std::pair<SDValue, SDValue> SelectionDAG::getMemccpy(SDValue Chain,
       {Dst, PT},
       {Src, PT},
       {C, Type::getInt32Ty(*getContext())},
-      {Size, getDataLayout().getIntPtrType(*getContext())}};
+      {getMemoryLibcallSize(*this, Size, dl), getMemoryLibcallSizeType(*this)}};
   return getRuntimeCallSDValueHelper(Chain, dl, std::move(Args), CI,
                                      RTLIB::MEMCCPY, this, TLI);
 }
@@ -10404,7 +10421,7 @@ SelectionDAG::getMemcmp(SDValue Chain, const SDLoc &dl, SDValue Mem0,
   TargetLowering::ArgListTy Args = {
       {Mem0, PT},
       {Mem1, PT},
-      {Size, getDataLayout().getIntPtrType(*getContext())}};
+      {getMemoryLibcallSize(*this, Size, dl), getMemoryLibcallSizeType(*this)}};
   return getRuntimeCallSDValueHelper(Chain, dl, std::move(Args), CI,
                                      RTLIB::MEMCMP, this, TLI);
 }
@@ -10507,7 +10524,8 @@ SDValue SelectionDAG::getMemcpy(
   Type *PtrTy = PointerType::getUnqual(*getContext());
   Args.emplace_back(Dst, PtrTy);
   Args.emplace_back(Src, PtrTy);
-  Args.emplace_back(Size, getDataLayout().getIntPtrType(*getContext()));
+  Args.emplace_back(getMemoryLibcallSize(*this, Size, dl),
+                    getMemoryLibcallSizeType(*this));
   // FIXME: pass in SDLoc
   TargetLowering::CallLoweringInfo CLI(*this);
   bool IsTailCall = false;
@@ -10637,7 +10655,8 @@ SDValue SelectionDAG::getMemmove(SDValue Chain, const SDLoc &dl, SDValue Dst,
   Type *PtrTy = PointerType::getUnqual(*getContext());
   Args.emplace_back(Dst, PtrTy);
   Args.emplace_back(Src, PtrTy);
-  Args.emplace_back(Size, getDataLayout().getIntPtrType(*getContext()));
+  Args.emplace_back(getMemoryLibcallSize(*this, Size, dl),
+                    getMemoryLibcallSizeType(*this));
   // FIXME:  pass in SDLoc
   TargetLowering::CallLoweringInfo CLI(*this);
 
@@ -10776,7 +10795,8 @@ SDValue SelectionDAG::getMemset(SDValue Chain, const SDLoc &dl, SDValue Dst,
   if (UseBZero) {
     TargetLowering::ArgListTy Args;
     Args.emplace_back(Dst, PointerType::getUnqual(Ctx));
-    Args.emplace_back(Size, DL.getIntPtrType(Ctx));
+    Args.emplace_back(getMemoryLibcallSize(*this, Size, dl),
+                      getMemoryLibcallSizeType(*this));
     CLI.setLibCallee(
         Libcalls->getLibcallImplCallingConv(BzeroImpl), Type::getVoidTy(Ctx),
         getExternalSymbol(BzeroImpl, TLI->getPointerTy(DL)), std::move(Args));
@@ -10789,8 +10809,8 @@ SDValue SelectionDAG::getMemset(SDValue Chain, const SDLoc &dl, SDValue Dst,
     Args.emplace_back(getAnyExtOrTrunc(Src, dl, IntVT),
                       Type::getIntNTy(Ctx, LibInfo->getIntSize()),
                       LibInfo->getExtAttrForI32Param());
-    Args.emplace_back(Size, DL.getIntPtrType(Ctx));
-
+    Args.emplace_back(getMemoryLibcallSize(*this, Size, dl),
+                      getMemoryLibcallSizeType(*this));
     CLI.setLibCallee(Libcalls->getLibcallImplCallingConv(MemsetImpl),
                      Dst.getValueType().getTypeForEVT(Ctx),
                      getExternalSymbol(MemsetImpl, TLI->getPointerTy(DL)),

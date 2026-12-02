@@ -98,14 +98,18 @@ X86ELFMCAsmInfo::X86ELFMCAsmInfo(const Triple &T,
     : MCAsmInfoELF(T, Options) {
   bool is64Bit = T.isX86_64();
   bool isX32 = T.isX32();
+  bool isIA16 = T.getArch() == Triple::ia16;
 
   // For ELF, x86-64 pointer size depends on the ABI.
   // For x86-64 without the x32 ABI, pointer size is 8. For x86 and for x86-64
   // with the x32 ABI, pointer size remains the default 4.
+  // IA16 ELF addresses include selector and offset even for near code.
+  // DWARF and other MC address records must retain both halves; source
+  // pointer widths remain defined by the target data layout.
   CodePointerSize = (is64Bit && !isX32) ? 8 : 4;
 
   // OTOH, stack slot size is always 8 for x86-64, even with the x32 ABI.
-  CalleeSaveStackSlotSize = is64Bit ? 8 : 4;
+  CalleeSaveStackSlotSize = isIA16 ? 2 : is64Bit ? 8 : 4;
 
   AssemblerDialect = X86_MC::getCLOpts(Options).asm_syntax;
 

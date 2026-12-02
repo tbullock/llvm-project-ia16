@@ -1,0 +1,24 @@
+# REQUIRES: ia16-registered-target
+# RUN: rm -f %t.o
+# RUN: not --crash llc -mtriple=ia16-unknown-none-elf -mcpu=i8086 \
+# RUN:   -verify-machineinstrs -filetype=obj -o %t.o %s 2>&1 \
+# RUN:   | FileCheck %s
+# RUN: test ! -e %t.o
+
+# A 32-bit base would require post-286 addressing and an address-size override.
+# The IA-16 machine verifier must reject it before an object can be emitted.
+
+# CHECK: Bad machine code: Illegal physical register for instruction
+# CHECK: $eax is not a IA16_ADDR16 register.
+
+--- |
+  define void @invalid_address() { ret void }
+...
+---
+name: invalid_address
+tracksRegLiveness: true
+body: |
+  bb.0:
+    $ax = MOV16rm $eax, 1, $noreg, 0, $noreg
+    RET16
+...

@@ -109,9 +109,9 @@ static bool isAsmComment(const char *Str, const MCAsmInfo &MAI) {
 /// We implement a special case of the .space directive which takes only a
 /// single integer argument in base 10 that is the size in bytes. This is a
 /// restricted form of the GAS directive in that we only interpret
-/// simple--i.e. not a logical or arithmetic expression--size values without
-/// the optional fill value. This is primarily used for creating arbitrary
-/// sized inline asm blocks for testing purposes.
+/// simple--i.e. not a logical or arithmetic expression--size values and an
+/// optional simple integer fill value. This is primarily used for creating
+/// arbitrary sized inline asm blocks for testing purposes.
 unsigned TargetInstrInfo::getInlineAsmLength(const char *Str,
                                              const MCAsmInfo &MAI,
                                              unsigned MaxInstLength) const {
@@ -139,6 +139,15 @@ unsigned TargetInstrInfo::getInlineAsmLength(const char *Str,
         SpaceSize = SpaceSize < 0 ? 0 : SpaceSize;
         while (*EStr != '\n' && isSpace(static_cast<unsigned char>(*EStr)))
           ++EStr;
+        if (*EStr == ',') {
+          char *FillEnd;
+          (void)strtol(EStr + 1, &FillEnd, 0);
+          if (FillEnd != EStr + 1) {
+            EStr = FillEnd;
+            while (*EStr != '\n' && isSpace(static_cast<unsigned char>(*EStr)))
+              ++EStr;
+          }
+        }
         if (*EStr == '\0' || *EStr == '\n' ||
             isAsmComment(EStr, MAI)) // Successfully parsed .space argument
           AddLength = SpaceSize;

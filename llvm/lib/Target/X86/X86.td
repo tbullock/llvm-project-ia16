@@ -25,6 +25,9 @@ def Is32Bit : SubtargetFeature<"32bit-mode", "Is32Bit", "true",
                                "32-bit mode (80386)">;
 def Is16Bit : SubtargetFeature<"16bit-mode", "Is16Bit", "true",
                                "16-bit mode (i8086)">;
+def IsProtectedMode : SubtargetFeature<"protected-mode", "IsProtectedMode",
+                                       "true",
+                                       "80286 protected-mode semantics">;
 def IsX32 : SubtargetFeature<"x32", "IsX32", "true",
                              "64-bit with ILP32 programming model (e.g. x32 ABI)">;
 
@@ -950,6 +953,7 @@ def X86InstrInfo : InstrInfo;
 // X86 Scheduler Models
 //===----------------------------------------------------------------------===//
 
+include "X86ScheduleIA16.td"
 include "X86ScheduleAtom.td"
 include "X86SchedSandyBridge.td"
 include "X86SchedHaswell.td"
@@ -1930,6 +1934,17 @@ def : ProcModel<"generic", SandyBridgeModel,
                  TuningFastScalarFSQRT,
                  TuningFast15ByteNOP,
                  TuningInsertVZEROUPPER]>;
+
+// IA-16 processor names are registered here so the shared X86 MC layer can
+// assemble for the distinct ia16 target. Instruction-generation validation is
+// performed by the IA-16 assembler policy and does not inherit i386 features.
+def : ProcModel<"i8086", IA16Model8086, [], []>;
+def : ProcModel<"i8088", IA16Model8088, [], []>;
+foreach P = ["i80186", "i186"] in
+  def : ProcModel<P, IA16Model80186, [], []>;
+def : ProcModel<"i80188", IA16Model80188, [], []>;
+foreach P = ["i80286", "i286"] in
+  def : ProcModel<P, IA16Model80286, [], []>;
 
 def : Proc<"i386",            [FeatureX87],
                               [TuningSlowUAMem16, TuningInsertVZEROUPPER]>;

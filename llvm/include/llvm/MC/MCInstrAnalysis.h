@@ -21,6 +21,7 @@
 #include "llvm/MC/MCRegisterInfo.h"
 #include "llvm/Support/Compiler.h"
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace llvm {
@@ -36,6 +37,13 @@ protected:
 public:
   MCInstrAnalysis(const MCInstrInfo *Info) : Info(Info) {}
   virtual ~MCInstrAnalysis() = default;
+
+  /// Configure the object address corresponding to code-segment offset zero.
+  /// Targets with segmented near branches may wrap offsets within that segment.
+  /// Without a base, addresses remain in the linear object address domain.
+  /// This configuration is independent of the instruction history reset by
+  /// resetState. Clients must clear it when the object/section context changes.
+  virtual void setCodeSegmentBase(std::optional<uint64_t> Base) {}
 
   /// Clear the internal state. See updateState for more information.
   virtual void resetState() {}

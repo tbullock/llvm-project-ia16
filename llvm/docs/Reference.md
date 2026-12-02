@@ -16,6 +16,7 @@ Statepoints
 LibFuzzer
 FuzzingLLVM
 LangRef
+IA16ABI
 UndefinedBehavior
 InAlloca
 BitCodeFormat
@@ -244,3 +245,7 @@ XRayFDRFormat
 {doc}`GitHubActionsRunners`
 :   A reference for LLVM's GitHub Actions runner pools and their
     platform-specific constraints.
+
+## IA-16 ABI
+
+[IA-16 C and Segmented ELF ABI](IA16ABI.rst) describes the data layout, calling conventions, and relocation contract for the experimental IA-16 target.

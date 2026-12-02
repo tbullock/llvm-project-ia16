@@ -1189,6 +1189,11 @@ MachinePointerInfo MachinePointerInfo::getStack(MachineFunction &MF,
 }
 
 MachinePointerInfo MachinePointerInfo::getUnknownStack(MachineFunction &MF) {
+  // IA-16 address space zero denotes DS-relative near data, while compiler
+  // stack temporaries remain SS-relative even after variable indexing loses
+  // their frame index. Preserve that distinction through type legalization.
+  if (MF.getTarget().getTargetTriple().getArch() == Triple::ia16)
+    return MachinePointerInfo(3);
   return MachinePointerInfo(MF.getDataLayout().getAllocaAddrSpace());
 }
 

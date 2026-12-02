@@ -1,0 +1,163 @@
+# REQUIRES: x86-registered-target, ia16-registered-target
+# RUN: split-file %s %t
+# RUN: llvm-mc -triple=i386 -filetype=obj %t/model.s -o %t/model.o
+# RUN: ld.lld -m elf_i386 -N --emit-relocs --gc-sections -T %S/../../../../lld/ELF/IA16/ia16-medium.ld -o %t/medium.elf %t/model.o
+# RUN: llvm-ia16-mz --format=mz -o %t/medium.exe %t/medium.elf
+# RUN: %python %t/check.py %t/medium.exe medium
+# RUN: ld.lld -m elf_i386 -N --emit-relocs --gc-sections -T %S/../../../../lld/ELF/IA16/ia16-compact.ld -o %t/compact.elf %t/model.o
+# RUN: llvm-ia16-mz --format=mz -o %t/compact.exe %t/compact.elf
+# RUN: %python %t/check.py %t/compact.exe compact
+# RUN: ld.lld -m elf_i386 -N --emit-relocs --gc-sections -T %S/../../../../lld/ELF/IA16/ia16-large.ld -o %t/large.elf %t/model.o
+# RUN: llvm-ia16-mz --format=mz -o %t/large.exe %t/large.elf
+# RUN: %python %t/check.py %t/large.exe large
+# RUN: llvm-mc -triple=ia16-pc-dos-elf -filetype=obj %S/../../../../compiler-rt/lib/builtins/ia16/dos-small/crt0.S -o %t/crt0.o
+# RUN: llvm-mc -triple=ia16-pc-dos-elf -filetype=obj %t/main.s -o %t/main.o
+# RUN: ld.lld -m elf_i386 -N --emit-relocs --gc-sections -T %S/../../../../lld/ELF/IA16/ia16-medium.ld -o %t/start-medium.elf %t/crt0.o %t/main.o
+# RUN: llvm-ia16-mz --format=mz -o %t/start-medium.exe %t/start-medium.elf
+# RUN: %python %t/check.py %t/start-medium.exe startup-medium
+# RUN: ld.lld -m elf_i386 -N --emit-relocs --gc-sections -T %S/../../../../lld/ELF/IA16/ia16-compact.ld -o %t/start-compact.elf %t/crt0.o %t/main.o
+# RUN: llvm-ia16-mz --format=mz -o %t/start-compact.exe %t/start-compact.elf
+# RUN: %python %t/check.py %t/start-compact.exe startup-compact
+# RUN: ld.lld -m elf_i386 -N --emit-relocs --gc-sections -T %S/../../../../lld/ELF/IA16/ia16-large.ld -o %t/start-large.elf %t/crt0.o %t/main.o
+# RUN: llvm-ia16-mz --format=mz -o %t/start-large.exe %t/start-large.elf
+# RUN: %python %t/check.py %t/start-large.exe startup-large
+# RUN: llvm-mc -triple=ia16-pc-dos-elf -filetype=obj %t/bss-main.s -o %t/bss-main.o
+# RUN: ld.lld -m elf_i386 -N --emit-relocs --gc-sections -u bss_word -u pad_symbol -T %S/../../../../lld/ELF/IA16/ia16-compact.ld -o %t/bss-compact.elf %t/crt0.o %t/bss-main.o
+# RUN: llvm-ia16-mz --format=mz -o %t/bss-compact.exe %t/bss-compact.elf
+# RUN: %python %t/check.py %t/bss-compact.exe bss-compact
+# RUN: ld.lld -m elf_i386 -N --emit-relocs --gc-sections -u bss_word -u pad_symbol -T %S/../../../../lld/ELF/IA16/ia16-large.ld -o %t/bss-large.elf %t/crt0.o %t/bss-main.o
+# RUN: llvm-ia16-mz --format=mz -o %t/bss-large.exe %t/bss-large.elf
+# RUN: %python %t/check.py %t/bss-large.exe bss-large
+
+#--- model.s
+.section .neardata,"aw",@progbits
+near_word:
+  .short 0x1111
+
+.section .neardata.ia16.startup,"aw",@progbits
+  .byte 0
+
+.section .text,"ax",@progbits
+.globl _start
+_start:
+  # Startup DS fixup and a far-code segment word.
+  .short 0
+  .reloc .-2, R_386_SEG16, __ia16_near_data_base
+  .short 0
+  .reloc .-2, R_386_SEG16, far_function
+  .short 0
+  .reloc .-2, R_386_16, data_pointer
+
+.section .fartext,"ax",@progbits
+far_function:
+  # A far-data segment word retained in a second code section.
+  .short 0
+  .reloc .-2, R_386_SEG16, far_word
+  lret
+
+.section .stack,"aw",@nobits
+  .space 32
+
+.section .data,"aw",@progbits
+.p2align 1
+data_pointer:
+  .short 0
+  .reloc .-2, R_386_16, far_word
+  .short 0
+  .reloc .-2, R_386_SEG16, far_word
+
+.section .data.ia16.startup,"aw",@progbits
+  .byte 0
+
+.section .fardata,"aw",@progbits
+far_word:
+  .short 0x3333
+
+#--- main.s
+.text
+.globl main
+main:
+  xorw %ax, %ax
+  retw
+
+#--- bss-main.s
+.text
+.globl main
+main:
+  xorw %ax, %ax
+  retw
+
+.section .fartext,"ax",@progbits
+.globl pad_symbol
+pad_symbol:
+  .fill 65500, 1, 0x90
+
+.section .stack,"aw",@nobits
+  .space 32
+
+.section .bss,"aw",@nobits
+.globl bss_word
+bss_word:
+  .space 16
+
+#--- check.py
+import pathlib
+import struct
+import sys
+
+data = pathlib.Path(sys.argv[1]).read_bytes()
+model = sys.argv[2]
+word = lambda offset: struct.unpack_from("<H", data, offset)[0]
+
+assert data[:2] == b"MZ"
+header_bytes = word(8) * 16
+assert word(2) == len(data) % 512
+assert word(4) == (len(data) + 511) // 512
+if model.startswith("startup-"):
+    startup_model = model.removeprefix("startup-")
+    expected_bss_segment = {"medium": 0, "compact": 3, "large": 3}[startup_model]
+    assert word(6) == 2 and word(8) == 3
+    assert (word(14), word(16)) == (0, 0xfffe)
+    assert (word(20), word(22)) == (0, 1)
+    assert (word(28), word(30)) == (2, 1)
+    assert (word(32), word(34)) == (7, 1)
+    assert word(header_bytes + 0x12) == 0
+    assert word(header_bytes + 0x17) == expected_bss_segment
+    sys.exit(0)
+
+if model.startswith("bss-"):
+    assert word(6) == 2 and word(8) == 3
+    assert word(14) > 0x1000 and word(16) == 32
+    assert (word(20), word(22)) == (0, 1)
+    assert (word(28), word(30)) == (2, 1)
+    assert (word(32), word(34)) == (7, 1)
+    assert word(header_bytes + 0x12) == 0
+    assert word(header_bytes + 0x17) > 0x1000
+    sys.exit(0)
+
+assert word(6) == 4 and word(8) == 3
+assert word(10) == 0 and word(12) == 0xffff
+relocations = [
+    (word(word(24) + index * 4), word(word(24) + index * 4 + 2))
+    for index in range(word(6))
+]
+
+expected = {
+    "medium": {"ss": 0, "sp": 40, "cs": 3, "fixups": [(6, 0), (0, 3), (2, 3), (0, 4)], "words": [5, 0, 4, 5]},
+    "compact": {"ss": 2, "sp": 32, "cs": 1, "fixups": [(0, 1), (2, 1), (6, 1), (4, 4)], "words": [0, 1, 5, 5]},
+    "large": {"ss": 3, "sp": 32, "cs": 1, "fixups": [(0, 1), (2, 1), (0, 2), (4, 5)], "words": [0, 2, 6, 6]},
+}[model]
+
+assert (word(14), word(16)) == (expected["ss"], expected["sp"]), (
+    (word(14), word(16)), (expected["ss"], expected["sp"])
+)
+assert (word(20), word(22)) == (0, expected["cs"]), (
+    (word(20), word(22)), (0, expected["cs"])
+)
+assert relocations == expected["fixups"], (relocations, expected["fixups"])
+
+# Every fixup word names the intended code or data segment relative to the
+# load module before DOS adds its base.
+for (offset, segment), expected_word in zip(relocations, expected["words"]):
+    value = word(header_bytes + segment * 16 + offset)
+    assert value == expected_word, (value, expected_word)

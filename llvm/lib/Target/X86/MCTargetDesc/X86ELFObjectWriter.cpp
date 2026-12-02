@@ -386,6 +386,11 @@ unsigned X86ELFObjectWriter::getRelocType(const MCFixup &Fixup,
 
 bool X86ELFObjectWriter::needsRelocateWithSymbol(const MCValue &V,
                                                  unsigned Type) const {
+  if (Type == ELF::R_386_PHUGE32 || Type == ELF::R_386_PFAR32 ||
+      Type == ELF::R_386_PDATASEL16 || Type == ELF::R_386_PLINEARHI16 ||
+      Type == ELF::R_386_PLOW8 || Type == ELF::R_386_PLOW16 ||
+      Type == ELF::R_386_PCODE16)
+    return true;
   switch (V.getSpecifier()) {
   case X86::S_GOT:
   case X86::S_PLT:

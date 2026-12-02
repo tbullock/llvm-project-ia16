@@ -1,11 +1,9 @@
 add_llvm_component_library(LLVMX86Disassembler
-  X86Disassembler.cpp
-
+  PARTIAL_SOURCES_INTENDED
+  X86DisassemblerInit.cpp
   LINK_COMPONENTS
-  MCDisassembler
-  Support
+  X86DisassemblerCommon
   X86Info
-
   ADD_TO_COMPONENT
   X86
   )

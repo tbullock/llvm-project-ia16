@@ -24,7 +24,7 @@ let isTerminator = 1, isReturn = 1, isBarrier = 1,
                     "ret{l}", []>, OpSize32, Requires<[Not64BitMode]>;
   def RET64  : I   <0xC3, RawFrm, (outs), (ins variable_ops),
                     "ret{q}", []>, OpSize32, Requires<[In64BitMode]>;
-  def RET16  : I   <0xC3, RawFrm, (outs), (ins),
+  def RET16  : I   <0xC3, RawFrm, (outs), (ins variable_ops),
                     "ret{w}", []>, OpSize16;
   def RETI32 : Ii16<0xC2, RawFrm, (outs), (ins i16imm:$amt, variable_ops),
                     "ret{l}\t$amt", []>, OpSize32, Requires<[Not64BitMode]>;
@@ -278,6 +278,37 @@ let isCall = 1 in
     }
   }
 
+// IA-16 near calls use the architectural SP.  The i386 backend's CALLpcrel16
+// intentionally retains ESP semantics for its -m16 mode, so code generation
+// for the distinct IA-16 target uses this codegen-only twin.
+let isCall = 1, Uses = [SP], isCodeGenOnly = 1, hasSideEffects = 0,
+    SchedRW = [WriteJump] in
+def IA16_CALLpcrel16 : Ii16PCRel<0xE8, RawFrm, (outs),
+                       (ins i16imm_brtarget:$dst), "call{w}\t$dst", []>,
+                       OpSize16, Requires<[Not64BitMode]>;
+
+let isCall = 1, Uses = [SP], isCodeGenOnly = 1, hasSideEffects = 0,
+    SchedRW = [WriteJump] in
+def IA16_CALL16r : I<0xFF, MRM2r, (outs), (ins IA16_GR16:$dst),
+                    "call{w}\t{*}$dst", []>,
+                  OpSize16, Requires<[Not64BitMode]>;
+
+
+// IA-16 far control transfers use SP and preserve an explicit segmented target.
+let isCall = 1, Uses = [SP], isCodeGenOnly = 1, hasSideEffects = 0,
+    SchedRW = [WriteJump] in {
+  def IA16_FARCALL : PseudoI<(outs), (ins i16imm:$dst, variable_ops), []>;
+  def IA16_FARCALLtiny : PseudoI<(outs), (ins i16imm:$dst, variable_ops), []>;
+  let mayLoad = 1 in
+  def IA16_FARCALL16m : I<0xFF, MRM3m, (outs),
+                         (ins opaquemem:$dst, variable_ops),
+                         "lcall{w}\t{*}$dst", []>, OpSize16;
+}
+
+// Keep return classification through PEI; the IA16 printer emits a near JMP.
+let isCall = 1, isReturn = 1, isTerminator = 1, isBarrier = 1,
+    isCodeGenOnly = 1, Uses = [SP], SchedRW = [WriteJump] in
+def IA16_TCRETURN : PseudoI<(outs), (ins i16imm_brtarget:$dst), []>;
 
 // Tail call stuff.
 let isCall = 1, isTerminator = 1, isReturn = 1, isBarrier = 1,

@@ -15,6 +15,7 @@
 #include "llvm/Bitcode/BitcodeReader.h"
 #include "llvm/CodeGen/TargetSubtargetInfo.h"
 #include "llvm/IR/Constants.h"
+#include "llvm/IR/IA16ABI.h"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/Mangler.h"
 #include "llvm/IR/Metadata.h"
@@ -196,11 +197,52 @@ LTOModule::makeLTOModule(MemoryBufferRef Buffer, const TargetOptions &options,
     return EC;
   std::unique_ptr<Module> &M = *MOrErr;
 
+  // Resolve original metadata before choosing any default target triple.
+  if (Error E = M->materializeMetadata()) {
+    std::error_code EC = errorToErrorCode(std::move(E));
+    Context.emitError(EC.message());
+    return EC;
+  }
+  StringRef RuntimeIdentity;
+  if (StringRef E = validateIA16RuntimeIdentity(*M, RuntimeIdentity);
+      !E.empty()) {
+    Context.emitError(E);
+    return make_error_code(object::object_error::parse_failed);
+  }
+  // The legacy C API has no selected-input runtime contract. A client could
+  // otherwise merge this module with untagged IR and lose that distinction.
+  if (!RuntimeIdentity.empty()) {
+    Context.emitError("IA-16 PMTEST bitcode requires a linker with explicit "
+                      "runtime selection");
+    return make_error_code(object::object_error::parse_failed);
+  }
+  if (StringRef E = validateIA16ProtectedHugeIR(*M); !E.empty()) {
+    Context.emitError(E);
+    return make_error_code(object::object_error::parse_failed);
+  }
+  if (M->getTargetTriple().getArch() == Triple::ia16 ||
+      isIA16ProtectedHuge(*M)) {
+    if (Error E = M->materializeAll()) {
+      std::error_code EC = errorToErrorCode(std::move(E));
+      Context.emitError(EC.message());
+      return EC;
+    }
+    if (StringRef E = validateIA16ProtectedHugeIR(*M); !E.empty()) {
+      Context.emitError(E);
+      return make_error_code(object::object_error::parse_failed);
+    }
+  }
+
   llvm::Triple Triple = M->getTargetTriple();
   if (Triple.empty())
     Triple = llvm::Triple(sys::getDefaultTargetTriple());
 
   // find machine architecture for this module
+  if (StringRef E = validateIA16FPPolicy(*M); !E.empty()) {
+    Context.emitError(E);
+    return make_error_code(object::object_error::parse_failed);
+  }
+
   std::string errMsg;
   const Target *march = TargetRegistry::lookupTarget(Triple, errMsg);
   if (!march) {
@@ -226,8 +268,52 @@ LTOModule::makeLTOModule(MemoryBufferRef Buffer, const TargetOptions &options,
       CPU = "cyclone";
   }
 
-  TargetMachine *target = march->createTargetMachine(Triple, CPU, FeatureStr,
-                                                     options, std::nullopt);
+  TargetOptions TMOptions = options;
+  std::optional<CodeModel::Model> CM;
+  if (Triple.getArch() == llvm::Triple::ia16) {
+    StringRef ModuleABI = M->getTargetABIFromMD();
+    StringRef ResolvedABI = TMOptions.MCOptions.ABIName.empty()
+                                ? ModuleABI
+                                : StringRef(TMOptions.MCOptions.ABIName);
+    const auto *LegacyModel =
+        dyn_cast_or_null<MDString>(M->getModuleFlag("ia16-memory-model"));
+    if (LegacyModel &&
+        ((!ResolvedABI.empty() &&
+          LegacyModel->getString() !=
+              (ResolvedABI == "huge-pm" ? "huge" : ResolvedABI)) ||
+         (ModuleABI.empty() && (LegacyModel->getString() == "compact" ||
+                                LegacyModel->getString() == "large")))) {
+      Context.emitError(
+          "legacy or conflicting IA-16 far-data ABI requires IR re-emission");
+      return make_error_code(object::object_error::parse_failed);
+    }
+    if (!ModuleABI.empty() && !TMOptions.MCOptions.ABIName.empty() &&
+        ModuleABI != TMOptions.MCOptions.ABIName) {
+      Context.emitError(
+          "IA-16 legacy LTO target-abi option differs from module flag");
+      return make_error_code(object::object_error::parse_failed);
+    }
+    if (TMOptions.MCOptions.ABIName.empty())
+      TMOptions.MCOptions.ABIName = ModuleABI.str();
+    const auto *Version = mdconst::dyn_extract_or_null<ConstantInt>(
+        M->getModuleFlag("ia16-abi-version"));
+    if (!Version || Version->getBitWidth() != 32 ||
+        Version->getZExtValue() !=
+            (M->getTargetABIFromMD() == "huge-pm" ? 0x000600 : 0x000500)) {
+      Context.emitError(
+          "IA-16 bitcode requires ia16-abi-version 0.5; re-emit IR");
+      return make_error_code(object::object_error::parse_failed);
+    }
+    if (M->getDataLayout().getStringRepresentation() !=
+        Triple.computeDataLayout(TMOptions.MCOptions.ABIName)) {
+      Context.emitError("IA-16 legacy LTO input data layout does not match its "
+                        "memory-model ABI");
+      return make_error_code(object::object_error::parse_failed);
+    }
+    CM = M->getCodeModel();
+  }
+  TargetMachine *target = march->createTargetMachine(
+      Triple, CPU, FeatureStr, TMOptions, std::nullopt, CM);
 
   std::unique_ptr<LTOModule> Ret(new LTOModule(std::move(M), Buffer, target));
   Ret->parseSymbols();

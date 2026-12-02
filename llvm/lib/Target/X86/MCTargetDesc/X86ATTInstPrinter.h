@@ -20,8 +20,9 @@ namespace llvm {
 class X86ATTInstPrinter final : public X86InstPrinterCommon {
 public:
   X86ATTInstPrinter(const MCAsmInfo &MAI, const MCInstrInfo &MII,
-                    const MCRegisterInfo &MRI)
-      : X86InstPrinterCommon(MAI, MII, MRI), HasCustomInstComment(false) {}
+                    const MCRegisterInfo &MRI, bool IsIA16 = false)
+      : X86InstPrinterCommon(MAI, MII, MRI, IsIA16),
+        HasCustomInstComment(false) {}
 
   void printExprOperand(raw_ostream &OS, const MCExpr &E) override;
   void printRegName(raw_ostream &OS, MCRegister Reg) override;

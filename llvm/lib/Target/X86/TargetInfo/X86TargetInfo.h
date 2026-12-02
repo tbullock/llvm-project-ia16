@@ -9,13 +9,14 @@
 #ifndef LLVM_LIB_TARGET_X86_TARGETINFO_X86TARGETINFO_H
 #define LLVM_LIB_TARGET_X86_TARGETINFO_X86TARGETINFO_H
 
+#include "llvm/Support/Compiler.h"
+
 namespace llvm {
 
 class Target;
 
-Target &getTheX86_32Target();
-Target &getTheX86_64Target();
-
+LLVM_ABI Target &getTheX86_32Target();
+LLVM_ABI Target &getTheX86_64Target();
 }
 
 #endif // LLVM_LIB_TARGET_X86_TARGETINFO_X86TARGETINFO_H

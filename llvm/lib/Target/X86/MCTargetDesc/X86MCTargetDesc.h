@@ -42,9 +42,7 @@ class StringRef;
 /// Flavour of dwarf regnumbers
 ///
 namespace DWARFFlavour {
-  enum {
-    X86_64 = 0, X86_32_DarwinEH = 1, X86_32_Generic = 2
-  };
+enum { X86_64 = 0, X86_32_DarwinEH = 1, X86_32_Generic = 2, IA16 = 3 };
 }
 
 ///  Native X86 register numbers

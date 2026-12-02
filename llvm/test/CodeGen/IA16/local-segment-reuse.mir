@@ -1,0 +1,894 @@
+# REQUIRES: ia16-registered-target
+# RUN: llc -mtriple=ia16-pc-dos-elf -mcpu=i8086 -O2 -run-pass=postrapseudos -verify-machineinstrs %s -o - | FileCheck %s
+# RUN: llc -mtriple=ia16-pc-dos-elf -mcpu=i8086 -O0 -run-pass=postrapseudos -verify-machineinstrs %s -o - | FileCheck %s --check-prefix=O0
+--- |
+  declare void @callee()
+  define void @mixed() { ret void }
+  define void @arithmetic() { ret void }
+  define void @last_overwrites() { ret void }
+  define void @whole_source() { ret void }
+  define void @partial_cl() { ret void }
+  define void @partial_ch() { ret void }
+  define void @different_source() { ret void }
+  define void @observe_es() { ret void }
+  define void @observe_ds() { ret void }
+  define void @observe_ss() { ret void }
+  define void @observe_sp() { ret void }
+  define void @change_es() { ret void }
+  define void @change_ds() { ret void }
+  define void @change_ss() { ret void }
+  define void @change_sp() { ret void }
+  define void @near_memory() { ret void }
+  define void @asm() { ret void }
+  define void @call() { ret void }
+  define void @unknown() { ret void }
+  define void @volatile() { ret void }
+  define void @unordered() { ret void }
+  define void @monotonic() { ret void }
+  define void @optnone() noinline optnone { ret void }
+  define void @extra_effect() { ret void }
+  define void @cfi() { ret void }
+  define void @unknown_second() { ret void }
+  define void @volatile_second() { ret void }
+  define void @atomic_second() { ret void }
+  define void @first_overwrites() { ret void }
+  define void @bundle_barrier() { ret void }
+  define void @block_boundary() { ret void }
+  define void @live_region() { ret void }
+...
+---
+name: mixed
+tracksRegLiveness: false
+body: |
+  ; CHECK-LABEL: name: mixed
+  ; O0-LABEL: name: mixed
+  ; CHECK: PUSHES16
+  ; CHECK-NEXT: $es = MOV16sr
+  ; CHECK: POPES16
+  ; CHECK-NOT: PUSHES16
+  ; CHECK: RET16
+  ; O0: PUSHES16
+  ; O0-NEXT: $es = MOV16sr
+  ; O0: POPES16
+  ; O0: PUSHES16
+  ; O0-NEXT: $es = MOV16sr
+  ; O0: POPES16
+  ; O0: PUSHES16
+  ; O0-NEXT: $es = MOV16sr
+  ; O0: POPES16
+  ; O0: PUSHES16
+  ; O0-NEXT: $es = MOV16sr
+  ; O0: POPES16
+  ; O0-NOT: PUSHES16
+  ; O0: RET16
+  bb.0:
+    $ax = IA16_FARLOAD16 $bx, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    IA16_FARSTORE8 $si, $cx, $al, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (store (s8), addrspace 1)
+    $dx = IA16_FARLOAD16 $si, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    IA16_FARSTORE16 $bx, $cx, $dx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (store (s16), addrspace 1)
+    RET16
+...
+---
+name: arithmetic
+tracksRegLiveness: false
+body: |
+  ; CHECK-LABEL: name: arithmetic
+  ; O0-LABEL: name: arithmetic
+  ; CHECK: PUSHES16
+  ; CHECK-NEXT: $es = MOV16sr
+  ; CHECK: POPES16
+  ; CHECK-NOT: PUSHES16
+  ; CHECK: RET16
+  ; O0: PUSHES16
+  ; O0-NEXT: $es = MOV16sr
+  ; O0: POPES16
+  ; O0: PUSHES16
+  ; O0-NEXT: $es = MOV16sr
+  ; O0: POPES16
+  ; O0-NOT: PUSHES16
+  ; O0: RET16
+  bb.0:
+    $ax = IA16_FARLOAD16 $bx, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    $si = ADD16ri8 $si, 2, implicit-def dead $eflags
+    $dx = IA16_FARLOAD16 $si, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    RET16
+...
+---
+name: last_overwrites
+tracksRegLiveness: false
+body: |
+  ; CHECK-LABEL: name: last_overwrites
+  ; O0-LABEL: name: last_overwrites
+  ; CHECK: PUSHES16
+  ; CHECK-NEXT: $es = MOV16sr
+  ; CHECK: POPES16
+  ; CHECK: PUSHES16
+  ; CHECK-NEXT: $es = MOV16sr
+  ; CHECK: POPES16
+  ; CHECK-NOT: PUSHES16
+  ; CHECK: RET16
+  ; O0: PUSHES16
+  ; O0-NEXT: $es = MOV16sr
+  ; O0: POPES16
+  ; O0: PUSHES16
+  ; O0-NEXT: $es = MOV16sr
+  ; O0: POPES16
+  ; O0: PUSHES16
+  ; O0-NEXT: $es = MOV16sr
+  ; O0: POPES16
+  ; O0-NOT: PUSHES16
+  ; O0: RET16
+  bb.0:
+    $ax = IA16_FARLOAD16 $bx, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    $cx = IA16_FARLOAD16 $si, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    $dx = IA16_FARLOAD16 $si, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    RET16
+...
+---
+name: whole_source
+tracksRegLiveness: false
+body: |
+  ; CHECK-LABEL: name: whole_source
+  ; O0-LABEL: name: whole_source
+  ; CHECK: PUSHES16
+  ; CHECK-NEXT: $es = MOV16sr
+  ; CHECK: POPES16
+  ; CHECK: PUSHES16
+  ; CHECK-NEXT: $es = MOV16sr
+  ; CHECK: POPES16
+  ; CHECK-NOT: PUSHES16
+  ; CHECK: RET16
+  ; O0: PUSHES16
+  ; O0-NEXT: $es = MOV16sr
+  ; O0: POPES16
+  ; O0: PUSHES16
+  ; O0-NEXT: $es = MOV16sr
+  ; O0: POPES16
+  ; O0-NOT: PUSHES16
+  ; O0: RET16
+  bb.0:
+    $ax = IA16_FARLOAD16 $bx, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    $cx = MOV16ri 44
+    $dx = IA16_FARLOAD16 $si, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    RET16
+...
+---
+name: partial_cl
+tracksRegLiveness: false
+body: |
+  ; CHECK-LABEL: name: partial_cl
+  ; O0-LABEL: name: partial_cl
+  ; CHECK: PUSHES16
+  ; CHECK-NEXT: $es = MOV16sr
+  ; CHECK: POPES16
+  ; CHECK: PUSHES16
+  ; CHECK-NEXT: $es = MOV16sr
+  ; CHECK: POPES16
+  ; CHECK-NOT: PUSHES16
+  ; CHECK: RET16
+  ; O0: PUSHES16
+  ; O0-NEXT: $es = MOV16sr
+  ; O0: POPES16
+  ; O0: PUSHES16
+  ; O0-NEXT: $es = MOV16sr
+  ; O0: POPES16
+  ; O0-NOT: PUSHES16
+  ; O0: RET16
+  bb.0:
+    $ax = IA16_FARLOAD16 $bx, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    $cl = MOV8ri 44
+    $dx = IA16_FARLOAD16 $si, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    RET16
+...
+---
+name: partial_ch
+tracksRegLiveness: false
+body: |
+  ; CHECK-LABEL: name: partial_ch
+  ; O0-LABEL: name: partial_ch
+  ; CHECK: PUSHES16
+  ; CHECK-NEXT: $es = MOV16sr
+  ; CHECK: POPES16
+  ; CHECK: PUSHES16
+  ; CHECK-NEXT: $es = MOV16sr
+  ; CHECK: POPES16
+  ; CHECK-NOT: PUSHES16
+  ; CHECK: RET16
+  ; O0: PUSHES16
+  ; O0-NEXT: $es = MOV16sr
+  ; O0: POPES16
+  ; O0: PUSHES16
+  ; O0-NEXT: $es = MOV16sr
+  ; O0: POPES16
+  ; O0-NOT: PUSHES16
+  ; O0: RET16
+  bb.0:
+    $ax = IA16_FARLOAD16 $bx, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    $ch = MOV8ri 44
+    $dx = IA16_FARLOAD16 $si, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    RET16
+...
+---
+name: different_source
+tracksRegLiveness: false
+body: |
+  ; CHECK-LABEL: name: different_source
+  ; O0-LABEL: name: different_source
+  ; CHECK: PUSHES16
+  ; CHECK-NEXT: $es = MOV16sr
+  ; CHECK: POPES16
+  ; CHECK: PUSHES16
+  ; CHECK-NEXT: $es = MOV16sr
+  ; CHECK: POPES16
+  ; CHECK-NOT: PUSHES16
+  ; CHECK: RET16
+  ; O0: PUSHES16
+  ; O0-NEXT: $es = MOV16sr
+  ; O0: POPES16
+  ; O0: PUSHES16
+  ; O0-NEXT: $es = MOV16sr
+  ; O0: POPES16
+  ; O0-NOT: PUSHES16
+  ; O0: RET16
+  bb.0:
+    $ax = IA16_FARLOAD16 $bx, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    $dx = IA16_FARLOAD16 $si, $di, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    RET16
+...
+---
+name: observe_es
+tracksRegLiveness: false
+body: |
+  ; CHECK-LABEL: name: observe_es
+  ; O0-LABEL: name: observe_es
+  ; CHECK: PUSHES16
+  ; CHECK-NEXT: $es = MOV16sr
+  ; CHECK: POPES16
+  ; CHECK: PUSHES16
+  ; CHECK-NEXT: $es = MOV16sr
+  ; CHECK: POPES16
+  ; CHECK-NOT: PUSHES16
+  ; CHECK: RET16
+  ; O0: PUSHES16
+  ; O0-NEXT: $es = MOV16sr
+  ; O0: POPES16
+  ; O0: PUSHES16
+  ; O0-NEXT: $es = MOV16sr
+  ; O0: POPES16
+  ; O0-NOT: PUSHES16
+  ; O0: RET16
+  bb.0:
+    $ax = IA16_FARLOAD16 $bx, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    $di = MOV16rs $es
+    $dx = IA16_FARLOAD16 $si, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    RET16
+...
+---
+name: observe_ds
+tracksRegLiveness: false
+body: |
+  ; CHECK-LABEL: name: observe_ds
+  ; O0-LABEL: name: observe_ds
+  ; CHECK: PUSHES16
+  ; CHECK-NEXT: $es = MOV16sr
+  ; CHECK: POPES16
+  ; CHECK: PUSHES16
+  ; CHECK-NEXT: $es = MOV16sr
+  ; CHECK: POPES16
+  ; CHECK-NOT: PUSHES16
+  ; CHECK: RET16
+  ; O0: PUSHES16
+  ; O0-NEXT: $es = MOV16sr
+  ; O0: POPES16
+  ; O0: PUSHES16
+  ; O0-NEXT: $es = MOV16sr
+  ; O0: POPES16
+  ; O0-NOT: PUSHES16
+  ; O0: RET16
+  bb.0:
+    $ax = IA16_FARLOAD16 $bx, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    $di = MOV16rs $ds
+    $dx = IA16_FARLOAD16 $si, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    RET16
+...
+---
+name: observe_ss
+tracksRegLiveness: false
+body: |
+  ; CHECK-LABEL: name: observe_ss
+  ; O0-LABEL: name: observe_ss
+  ; CHECK: PUSHES16
+  ; CHECK-NEXT: $es = MOV16sr
+  ; CHECK: POPES16
+  ; CHECK: PUSHES16
+  ; CHECK-NEXT: $es = MOV16sr
+  ; CHECK: POPES16
+  ; CHECK-NOT: PUSHES16
+  ; CHECK: RET16
+  ; O0: PUSHES16
+  ; O0-NEXT: $es = MOV16sr
+  ; O0: POPES16
+  ; O0: PUSHES16
+  ; O0-NEXT: $es = MOV16sr
+  ; O0: POPES16
+  ; O0-NOT: PUSHES16
+  ; O0: RET16
+  bb.0:
+    $ax = IA16_FARLOAD16 $bx, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    $di = MOV16rs $ss
+    $dx = IA16_FARLOAD16 $si, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    RET16
+...
+---
+name: observe_sp
+tracksRegLiveness: false
+body: |
+  ; CHECK-LABEL: name: observe_sp
+  ; O0-LABEL: name: observe_sp
+  ; CHECK: PUSHES16
+  ; CHECK-NEXT: $es = MOV16sr
+  ; CHECK: POPES16
+  ; CHECK: PUSHES16
+  ; CHECK-NEXT: $es = MOV16sr
+  ; CHECK: POPES16
+  ; CHECK-NOT: PUSHES16
+  ; CHECK: RET16
+  ; O0: PUSHES16
+  ; O0-NEXT: $es = MOV16sr
+  ; O0: POPES16
+  ; O0: PUSHES16
+  ; O0-NEXT: $es = MOV16sr
+  ; O0: POPES16
+  ; O0-NOT: PUSHES16
+  ; O0: RET16
+  bb.0:
+    $ax = IA16_FARLOAD16 $bx, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    $di = MOV16rr $sp
+    $dx = IA16_FARLOAD16 $si, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    RET16
+...
+---
+name: change_es
+tracksRegLiveness: false
+body: |
+  ; CHECK-LABEL: name: change_es
+  ; O0-LABEL: name: change_es
+  ; CHECK: PUSHES16
+  ; CHECK-NEXT: $es = MOV16sr
+  ; CHECK: POPES16
+  ; CHECK: PUSHES16
+  ; CHECK-NEXT: $es = MOV16sr
+  ; CHECK: POPES16
+  ; CHECK-NOT: PUSHES16
+  ; CHECK: RET16
+  ; O0: PUSHES16
+  ; O0-NEXT: $es = MOV16sr
+  ; O0: POPES16
+  ; O0: PUSHES16
+  ; O0-NEXT: $es = MOV16sr
+  ; O0: POPES16
+  ; O0-NOT: PUSHES16
+  ; O0: RET16
+  bb.0:
+    $ax = IA16_FARLOAD16 $bx, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    $es = MOV16sr $di
+    $dx = IA16_FARLOAD16 $si, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    RET16
+...
+---
+name: change_ds
+tracksRegLiveness: false
+body: |
+  ; CHECK-LABEL: name: change_ds
+  ; O0-LABEL: name: change_ds
+  ; CHECK: PUSHES16
+  ; CHECK-NEXT: $es = MOV16sr
+  ; CHECK: POPES16
+  ; CHECK: PUSHES16
+  ; CHECK-NEXT: $es = MOV16sr
+  ; CHECK: POPES16
+  ; CHECK-NOT: PUSHES16
+  ; CHECK: RET16
+  ; O0: PUSHES16
+  ; O0-NEXT: $es = MOV16sr
+  ; O0: POPES16
+  ; O0: PUSHES16
+  ; O0-NEXT: $es = MOV16sr
+  ; O0: POPES16
+  ; O0-NOT: PUSHES16
+  ; O0: RET16
+  bb.0:
+    $ax = IA16_FARLOAD16 $bx, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    $ds = MOV16sr $di
+    $dx = IA16_FARLOAD16 $si, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    RET16
+...
+---
+name: change_ss
+tracksRegLiveness: false
+body: |
+  ; CHECK-LABEL: name: change_ss
+  ; O0-LABEL: name: change_ss
+  ; CHECK: PUSHES16
+  ; CHECK-NEXT: $es = MOV16sr
+  ; CHECK: POPES16
+  ; CHECK: PUSHES16
+  ; CHECK-NEXT: $es = MOV16sr
+  ; CHECK: POPES16
+  ; CHECK-NOT: PUSHES16
+  ; CHECK: RET16
+  ; O0: PUSHES16
+  ; O0-NEXT: $es = MOV16sr
+  ; O0: POPES16
+  ; O0: PUSHES16
+  ; O0-NEXT: $es = MOV16sr
+  ; O0: POPES16
+  ; O0-NOT: PUSHES16
+  ; O0: RET16
+  bb.0:
+    $ax = IA16_FARLOAD16 $bx, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    $ss = MOV16sr $di
+    $dx = IA16_FARLOAD16 $si, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    RET16
+...
+---
+name: change_sp
+tracksRegLiveness: false
+body: |
+  ; CHECK-LABEL: name: change_sp
+  ; O0-LABEL: name: change_sp
+  ; CHECK: PUSHES16
+  ; CHECK-NEXT: $es = MOV16sr
+  ; CHECK: POPES16
+  ; CHECK: PUSHES16
+  ; CHECK-NEXT: $es = MOV16sr
+  ; CHECK: POPES16
+  ; CHECK-NOT: PUSHES16
+  ; CHECK: RET16
+  ; O0: PUSHES16
+  ; O0-NEXT: $es = MOV16sr
+  ; O0: POPES16
+  ; O0: PUSHES16
+  ; O0-NEXT: $es = MOV16sr
+  ; O0: POPES16
+  ; O0-NOT: PUSHES16
+  ; O0: RET16
+  bb.0:
+    $ax = IA16_FARLOAD16 $bx, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    $sp = SUB16ri8 $sp, 2, implicit-def dead $eflags
+    $dx = IA16_FARLOAD16 $si, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    RET16
+...
+---
+name: near_memory
+tracksRegLiveness: false
+body: |
+  ; CHECK-LABEL: name: near_memory
+  ; O0-LABEL: name: near_memory
+  ; CHECK: PUSHES16
+  ; CHECK-NEXT: $es = MOV16sr
+  ; CHECK: POPES16
+  ; CHECK: PUSHES16
+  ; CHECK-NEXT: $es = MOV16sr
+  ; CHECK: POPES16
+  ; CHECK-NOT: PUSHES16
+  ; CHECK: RET16
+  ; O0: PUSHES16
+  ; O0-NEXT: $es = MOV16sr
+  ; O0: POPES16
+  ; O0: PUSHES16
+  ; O0-NEXT: $es = MOV16sr
+  ; O0: POPES16
+  ; O0-NOT: PUSHES16
+  ; O0: RET16
+  bb.0:
+    $ax = IA16_FARLOAD16 $bx, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    $di = MOV16rm $bx, 1, $noreg, 0, $noreg :: (load (s16))
+    $dx = IA16_FARLOAD16 $si, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    RET16
+...
+---
+name: asm
+tracksRegLiveness: false
+body: |
+  ; CHECK-LABEL: name: asm
+  ; O0-LABEL: name: asm
+  ; CHECK: PUSHES16
+  ; CHECK-NEXT: $es = MOV16sr
+  ; CHECK: POPES16
+  ; CHECK: PUSHES16
+  ; CHECK-NEXT: $es = MOV16sr
+  ; CHECK: POPES16
+  ; CHECK-NOT: PUSHES16
+  ; CHECK: RET16
+  ; O0: PUSHES16
+  ; O0-NEXT: $es = MOV16sr
+  ; O0: POPES16
+  ; O0: PUSHES16
+  ; O0-NEXT: $es = MOV16sr
+  ; O0: POPES16
+  ; O0-NOT: PUSHES16
+  ; O0: RET16
+  bb.0:
+    $ax = IA16_FARLOAD16 $bx, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    INLINEASM &"", sideeffect attdialect
+    $dx = IA16_FARLOAD16 $si, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    RET16
+...
+---
+name: call
+tracksRegLiveness: false
+body: |
+  ; CHECK-LABEL: name: call
+  ; O0-LABEL: name: call
+  ; CHECK: PUSHES16
+  ; CHECK-NEXT: $es = MOV16sr
+  ; CHECK: POPES16
+  ; CHECK: PUSHES16
+  ; CHECK-NEXT: $es = MOV16sr
+  ; CHECK: POPES16
+  ; CHECK-NOT: PUSHES16
+  ; CHECK: RET16
+  ; O0: PUSHES16
+  ; O0-NEXT: $es = MOV16sr
+  ; O0: POPES16
+  ; O0: PUSHES16
+  ; O0-NEXT: $es = MOV16sr
+  ; O0: POPES16
+  ; O0-NOT: PUSHES16
+  ; O0: RET16
+  bb.0:
+    $ax = IA16_FARLOAD16 $bx, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    CALLpcrel16 @callee,  implicit $sp, implicit-def $sp
+    $dx = IA16_FARLOAD16 $si, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    RET16
+...
+---
+name: unknown
+tracksRegLiveness: false
+body: |
+  ; CHECK-LABEL: name: unknown
+  ; O0-LABEL: name: unknown
+  ; CHECK: PUSHES16
+  ; CHECK-NEXT: $es = MOV16sr
+  ; CHECK: POPES16
+  ; CHECK: PUSHES16
+  ; CHECK-NEXT: $es = MOV16sr
+  ; CHECK: POPES16
+  ; CHECK-NOT: PUSHES16
+  ; CHECK: RET16
+  ; O0: PUSHES16
+  ; O0-NEXT: $es = MOV16sr
+  ; O0: POPES16
+  ; O0: PUSHES16
+  ; O0-NEXT: $es = MOV16sr
+  ; O0: POPES16
+  ; O0-NOT: PUSHES16
+  ; O0: RET16
+  bb.0:
+    $ax = IA16_FARLOAD16 $bx, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp
+    $dx = IA16_FARLOAD16 $si, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    RET16
+...
+---
+name: volatile
+tracksRegLiveness: false
+body: |
+  ; CHECK-LABEL: name: volatile
+  ; O0-LABEL: name: volatile
+  ; CHECK: PUSHES16
+  ; CHECK-NEXT: $es = MOV16sr
+  ; CHECK: POPES16
+  ; CHECK: PUSHES16
+  ; CHECK-NEXT: $es = MOV16sr
+  ; CHECK: POPES16
+  ; CHECK-NOT: PUSHES16
+  ; CHECK: RET16
+  ; O0: PUSHES16
+  ; O0-NEXT: $es = MOV16sr
+  ; O0: POPES16
+  ; O0: PUSHES16
+  ; O0-NEXT: $es = MOV16sr
+  ; O0: POPES16
+  ; O0-NOT: PUSHES16
+  ; O0: RET16
+  bb.0:
+    $ax = IA16_FARLOAD16 $bx, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (volatile load (s16), addrspace 1)
+    $dx = IA16_FARLOAD16 $si, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    RET16
+...
+---
+name: unordered
+tracksRegLiveness: false
+body: |
+  ; CHECK-LABEL: name: unordered
+  ; O0-LABEL: name: unordered
+  ; CHECK: PUSHES16
+  ; CHECK-NEXT: $es = MOV16sr
+  ; CHECK: POPES16
+  ; CHECK: PUSHES16
+  ; CHECK-NEXT: $es = MOV16sr
+  ; CHECK: POPES16
+  ; CHECK-NOT: PUSHES16
+  ; CHECK: RET16
+  ; O0: PUSHES16
+  ; O0-NEXT: $es = MOV16sr
+  ; O0: POPES16
+  ; O0: PUSHES16
+  ; O0-NEXT: $es = MOV16sr
+  ; O0: POPES16
+  ; O0-NOT: PUSHES16
+  ; O0: RET16
+  bb.0:
+    $ax = IA16_FARLOAD16 $bx, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load unordered (s16), addrspace 1)
+    $dx = IA16_FARLOAD16 $si, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    RET16
+...
+---
+name: monotonic
+tracksRegLiveness: false
+body: |
+  ; CHECK-LABEL: name: monotonic
+  ; O0-LABEL: name: monotonic
+  ; CHECK: PUSHES16
+  ; CHECK-NEXT: $es = MOV16sr
+  ; CHECK: POPES16
+  ; CHECK: PUSHES16
+  ; CHECK-NEXT: $es = MOV16sr
+  ; CHECK: POPES16
+  ; CHECK-NOT: PUSHES16
+  ; CHECK: RET16
+  ; O0: PUSHES16
+  ; O0-NEXT: $es = MOV16sr
+  ; O0: POPES16
+  ; O0: PUSHES16
+  ; O0-NEXT: $es = MOV16sr
+  ; O0: POPES16
+  ; O0-NOT: PUSHES16
+  ; O0: RET16
+  bb.0:
+    $ax = IA16_FARLOAD16 $bx, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load monotonic (s16), addrspace 1)
+    $dx = IA16_FARLOAD16 $si, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    RET16
+...
+---
+name: optnone
+tracksRegLiveness: false
+body: |
+  ; CHECK-LABEL: name: optnone
+  ; O0-LABEL: name: optnone
+  ; CHECK: PUSHES16
+  ; CHECK-NEXT: $es = MOV16sr
+  ; CHECK: POPES16
+  ; CHECK: PUSHES16
+  ; CHECK-NEXT: $es = MOV16sr
+  ; CHECK: POPES16
+  ; CHECK-NOT: PUSHES16
+  ; CHECK: RET16
+  ; O0: PUSHES16
+  ; O0-NEXT: $es = MOV16sr
+  ; O0: POPES16
+  ; O0: PUSHES16
+  ; O0-NEXT: $es = MOV16sr
+  ; O0: POPES16
+  ; O0-NOT: PUSHES16
+  ; O0: RET16
+  bb.0:
+    $ax = IA16_FARLOAD16 $bx, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    $dx = IA16_FARLOAD16 $si, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    RET16
+...
+---
+name: extra_effect
+tracksRegLiveness: false
+body: |
+  ; CHECK-LABEL: name: extra_effect
+  ; O0-LABEL: name: extra_effect
+  ; CHECK: PUSHES16
+  ; CHECK-NEXT: $es = MOV16sr
+  ; CHECK: POPES16
+  ; CHECK: PUSHES16
+  ; CHECK-NEXT: $es = MOV16sr
+  ; CHECK: POPES16
+  ; CHECK-NOT: PUSHES16
+  ; CHECK: RET16
+  ; O0: PUSHES16
+  ; O0-NEXT: $es = MOV16sr
+  ; O0: POPES16
+  ; O0: PUSHES16
+  ; O0-NEXT: $es = MOV16sr
+  ; O0: POPES16
+  ; O0-NOT: PUSHES16
+  ; O0: RET16
+  bb.0:
+    $ax = IA16_FARLOAD16 $bx, $cx , implicit-def $di, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    $dx = IA16_FARLOAD16 $si, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    RET16
+...
+---
+name: cfi
+tracksRegLiveness: false
+body: |
+  ; CHECK-LABEL: name: cfi
+  ; CHECK: PUSHES16
+  ; CHECK: POPES16
+  ; CHECK: PUSHES16
+  ; CHECK: POPES16
+  ; CHECK-NOT: PUSHES16
+  ; CHECK: RET16
+  ; O0-LABEL: name: cfi
+  ; O0: PUSHES16
+  ; O0: POPES16
+  ; O0: PUSHES16
+  ; O0: POPES16
+  ; O0-NOT: PUSHES16
+  ; O0: RET16
+  bb.0:
+    $ax = IA16_FARLOAD16 $bx, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    CFI_INSTRUCTION def_cfa_offset 2
+    $dx = IA16_FARLOAD16 $si, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    RET16
+...
+---
+name: unknown_second
+tracksRegLiveness: false
+body: |
+  ; CHECK-LABEL: name: unknown_second
+  ; CHECK: PUSHES16
+  ; CHECK: POPES16
+  ; CHECK: PUSHES16
+  ; CHECK: POPES16
+  ; CHECK-NOT: PUSHES16
+  ; CHECK: RET16
+  ; O0-LABEL: name: unknown_second
+  ; O0: PUSHES16
+  ; O0: POPES16
+  ; O0: PUSHES16
+  ; O0: POPES16
+  ; O0-NOT: PUSHES16
+  ; O0: RET16
+  bb.0:
+    $ax = IA16_FARLOAD16 $bx, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    $dx = IA16_FARLOAD16 $si, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp
+    RET16
+...
+---
+name: volatile_second
+tracksRegLiveness: false
+body: |
+  ; CHECK-LABEL: name: volatile_second
+  ; CHECK: PUSHES16
+  ; CHECK: POPES16
+  ; CHECK: PUSHES16
+  ; CHECK: POPES16
+  ; CHECK-NOT: PUSHES16
+  ; CHECK: RET16
+  ; O0-LABEL: name: volatile_second
+  ; O0: PUSHES16
+  ; O0: POPES16
+  ; O0: PUSHES16
+  ; O0: POPES16
+  ; O0-NOT: PUSHES16
+  ; O0: RET16
+  bb.0:
+    $ax = IA16_FARLOAD16 $bx, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    $dx = IA16_FARLOAD16 $si, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (volatile load (s16), addrspace 1)
+    RET16
+...
+---
+name: atomic_second
+tracksRegLiveness: false
+body: |
+  ; CHECK-LABEL: name: atomic_second
+  ; CHECK: PUSHES16
+  ; CHECK: POPES16
+  ; CHECK: PUSHES16
+  ; CHECK: POPES16
+  ; CHECK-NOT: PUSHES16
+  ; CHECK: RET16
+  ; O0-LABEL: name: atomic_second
+  ; O0: PUSHES16
+  ; O0: POPES16
+  ; O0: PUSHES16
+  ; O0: POPES16
+  ; O0-NOT: PUSHES16
+  ; O0: RET16
+  bb.0:
+    $ax = IA16_FARLOAD16 $bx, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    $dx = IA16_FARLOAD16 $si, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load unordered (s16), addrspace 1)
+    RET16
+...
+---
+name: first_overwrites
+tracksRegLiveness: false
+body: |
+  ; CHECK-LABEL: name: first_overwrites
+  ; CHECK: PUSHES16
+  ; CHECK: POPES16
+  ; CHECK: PUSHES16
+  ; CHECK: POPES16
+  ; CHECK-NOT: PUSHES16
+  ; CHECK: RET16
+  ; O0-LABEL: name: first_overwrites
+  ; O0: PUSHES16
+  ; O0: POPES16
+  ; O0: PUSHES16
+  ; O0: POPES16
+  ; O0-NOT: PUSHES16
+  ; O0: RET16
+  bb.0:
+    $cx = IA16_FARLOAD16 $bx, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    $dx = IA16_FARLOAD16 $si, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    RET16
+...
+---
+name: bundle_barrier
+tracksRegLiveness: false
+body: |
+  ; CHECK-LABEL: name: bundle_barrier
+  ; CHECK: PUSHES16
+  ; CHECK: POPES16
+  ; CHECK: PUSHES16
+  ; CHECK: POPES16
+  ; CHECK-NOT: PUSHES16
+  ; CHECK: RET16
+  ; O0-LABEL: name: bundle_barrier
+  ; O0: PUSHES16
+  ; O0: POPES16
+  ; O0: PUSHES16
+  ; O0: POPES16
+  ; O0-NOT: PUSHES16
+  ; O0: RET16
+  bb.0:
+    $ax = IA16_FARLOAD16 $bx, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    BUNDLE {
+      NOOP
+    }
+    $dx = IA16_FARLOAD16 $si, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    RET16
+...
+---
+name: block_boundary
+tracksRegLiveness: false
+body: |
+  ; CHECK-LABEL: name: block_boundary
+  ; CHECK: PUSHES16
+  ; CHECK: POPES16
+  ; CHECK: JMP_1 %bb.1
+  ; CHECK: PUSHES16
+  ; CHECK: POPES16
+  ; O0-LABEL: name: block_boundary
+  ; O0: PUSHES16
+  ; O0: POPES16
+  ; O0: JMP_1 %bb.1
+  ; O0: PUSHES16
+  ; O0: POPES16
+  bb.0:
+    $ax = IA16_FARLOAD16 $bx, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    JMP_1 %bb.1
+  bb.1:
+    $dx = IA16_FARLOAD16 $si, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    RET16
+...
+---
+name: live_region
+tracksRegLiveness: true
+body: |
+  ; CHECK-LABEL: name: live_region
+  ; CHECK: PUSHES16
+  ; CHECK: $ax = MOV16rm
+  ; CHECK: MOV16mr
+  ; CHECK-NEXT: POPES16
+  ; CHECK-NOT: PUSHES16
+  ; CHECK: RET16
+  ; O0-LABEL: name: live_region
+  ; O0: PUSHES16
+  ; O0: POPES16
+  ; O0: PUSHES16
+  ; O0: POPES16
+  bb.0:
+    liveins: $bx, $cx, $es, $sp
+    $ax = IA16_FARLOAD16 $bx, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    IA16_FARSTORE16 killed $bx, killed $cx, killed $ax, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (store (s16), addrspace 1)
+    RET16
+...

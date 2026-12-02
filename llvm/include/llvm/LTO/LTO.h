@@ -123,6 +123,9 @@ private:
   InputFile() = default;
 
   std::vector<BitcodeModule> Mods;
+  // Keep one entry per original module, including those without an identity.
+  // An LTO merge can otherwise make an untagged input appear tagged.
+  std::vector<std::string> IA16RuntimeIdentities;
   SmallVector<char, 0> Strtab;
   std::vector<Symbol> Symbols;
 
@@ -199,6 +202,10 @@ public:
 
   /// Returns the input file's target triple.
   StringRef getTargetTriple() const { return TargetTriple; }
+
+  ArrayRef<std::string> getIA16RuntimeIdentities() const {
+    return IA16RuntimeIdentities;
+  }
 
   /// Returns the source file path specified at compile time.
   StringRef getSourceFileName() const { return SourceFileName; }

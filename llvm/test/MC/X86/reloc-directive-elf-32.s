@@ -14,6 +14,12 @@
 # CHECK-NEXT: 0x0 R_386_32 .data
 # CHECK-NEXT: 0x0 R_386_IRELATIVE foo
 # CHECK-NEXT: 0x0 R_386_GOT32X -
+# CHECK-NEXT: 0x0 R_386_SEG16 foo
+# CHECK-NEXT: 0x0 R_386_SUB16 foo
+# CHECK-NEXT: 0x0 R_386_SUB32 foo
+# CHECK-NEXT: 0x0 R_386_HUGE8 foo
+# CHECK-NEXT: 0x0 R_386_OFF16 foo
+# CHECK-NEXT: 0x0 R_386_SEL16 foo
 # CHECK-NEXT: 0x0 R_386_NONE -
 # CHECK-NEXT: 0x0 R_386_8 -
 # CHECK-NEXT: 0x0 R_386_16 -
@@ -28,6 +34,12 @@
   .reloc .+0, R_386_32, .data+2
   .reloc .+0, R_386_IRELATIVE, foo+3
   .reloc .+0, R_386_GOT32X, 5
+  .reloc .+0, R_386_SEG16, foo
+  .reloc .+0, R_386_SUB16, foo
+  .reloc .+0, R_386_SUB32, foo
+  .reloc .+0, R_386_HUGE8, foo
+  .reloc .+0, R_386_OFF16, foo
+  .reloc .+0, R_386_SEL16, foo
 
   .reloc .+0, BFD_RELOC_NONE, 9
   .reloc .+0, BFD_RELOC_8, 9

@@ -37,6 +37,7 @@
 #include "llvm/IR/GlobalAlias.h"
 #include "llvm/IR/GlobalValue.h"
 #include "llvm/IR/GlobalVariable.h"
+#include "llvm/IR/IA16ABI.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/InstIterator.h"
 #include "llvm/IR/Instruction.h"
@@ -924,6 +925,50 @@ static bool containsProfilingIntrinsics(Module &M) {
 }
 
 bool InstrLowerer::lower() {
+  if (TT.getArch() == Triple::ia16 && containsProfilingIntrinsics(M)) {
+    auto Reject = [&](StringRef Reason) {
+      M.getContext().emitError(Reason);
+      return false;
+    };
+    const auto *ABI =
+        dyn_cast_or_null<MDString>(getIA16ABIFlag(M, "target-abi"));
+    const auto *Mode = mdconst::dyn_extract_or_null<ConstantInt>(
+        getIA16ABIFlag(M, "ia16-protected-mode"));
+    const auto *FP =
+        dyn_cast_or_null<MDString>(getIA16ABIFlag(M, "ia16-fp-policy"));
+    if (!ABI || (ABI->getString() != "small" && ABI->getString() != "medium") ||
+        !Mode || !Mode->isZero() || (FP && FP->getString() != "soft"))
+      return Reject(
+          "IA-16 profiling requires real-mode small/medium and software FP");
+    if (isAtomic() || AtomicCounterUpdatePromoted || AtomicFirstCounter ||
+        isSamplingEnabled() || isRuntimeCounterRelocationEnabled() ||
+        ProfileCorrelate != InstrProfCorrelator::NONE || IsCS ||
+        isIRPGOFlagSet(&M) || enablesValueProfiling(M))
+      return Reject(
+          "IA-16 profiling supports single frontend counter updates only");
+    for (Function &F : M) {
+      for (Instruction &I : instructions(F)) {
+        if (auto *Inc = dyn_cast<InstrProfCntrInstBase>(&I)) {
+          Attribute Features = F.getFnAttribute("target-features");
+          if (F.hasFnAttribute("ia16-interrupt") ||
+              F.hasFnAttribute("ia16-no-assume-ds-data") ||
+              (Features.isValid() &&
+               Features.getValueAsString().contains("+protected-mode")))
+            return Reject("IA-16 profile counters require ordinary "
+                          "nonreentrant DS-data functions");
+          if (!isa<InstrProfIncrementInst>(Inc) &&
+              !isa<InstrProfIncrementInstStep>(Inc))
+            return Reject(
+                "IA-16 profiling supports i64 execution counters only");
+          if (Inc->getNumCounters()->getZExtValue() > 4095)
+            return Reject("IA-16 profile counter object exceeds 32767 bytes");
+        } else if (isa<InstrProfValueProfileInst>(&I) ||
+                   isa<InstrProfMCDCBitmapInstBase>(&I) ||
+                   isa<InstrProfTimestampInst>(&I))
+          return Reject("IA-16 profiling supports i64 execution counters only");
+      }
+    }
+  }
   bool MadeChange = false;
   bool NeedsRuntimeHook = needsRuntimeHookUnconditionally(TT);
   if (NeedsRuntimeHook)

@@ -36,6 +36,7 @@
 #endif
 
 TRIPLE_OS(Darwin, "darwin", "Darwin")
+TRIPLE_OS(DOS, "dos", "Generic")
 TRIPLE_OS(DragonFly, "dragonfly", "DragonFly")
 TRIPLE_OS(FreeBSD, "freebsd", "FreeBSD")
 TRIPLE_OS(Fuchsia, "fuchsia", "Fuchsia")

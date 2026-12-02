@@ -1,13 +1,9 @@
 add_llvm_component_library(LLVMX86AsmParser
-  X86AsmParser.cpp
-
+  PARTIAL_SOURCES_INTENDED
+  X86AsmParserInit.cpp
   LINK_COMPONENTS
-  MC
-  MCParser
-  Support
-  X86Desc
+  X86AsmParserCommon
   X86Info
-
   ADD_TO_COMPONENT
   X86
   )

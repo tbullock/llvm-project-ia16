@@ -1,0 +1,59 @@
+# REQUIRES: ia16-registered-target
+# RUN: llc -mtriple=ia16-unknown-none-elf -mcpu=i8086 \
+# RUN:   -verify-machineinstrs -o - %s | FileCheck %s --check-prefix=ASM
+# RUN: llc -mtriple=ia16-unknown-none-elf -mcpu=i8086 \
+# RUN:   -verify-machineinstrs -filetype=obj -o %t.o %s
+# RUN: llvm-objdump -d --triple=ia16 %t.o \
+# RUN:   | FileCheck %s --check-prefix=OBJ --implicit-check-not=' 67 '
+
+# The eight 8086 r/m encodings cover all genuine BX/BP/SI/DI base and index
+# forms. Displacements cross the signed 8-bit boundary and the object check
+# accounts for every executable byte, including the BP zero-displacement form.
+
+# ASM-LABEL: address_matrix:
+# ASM-NEXT: .cfi_startproc
+# ASM: movw (%bx,%si), %ax
+# ASM-NEXT: movw 1(%bx,%di), %ax
+# ASM-NEXT: movw 127(%bp,%si), %ax
+# ASM-NEXT: movw 128(%bp,%di), %ax
+# ASM-NEXT: movw (%si), %ax
+# ASM-NEXT: movw -1(%di), %ax
+# ASM-NEXT: movw (%bp), %ax
+# ASM-NEXT: movw 4660(%bx), %ax
+# ASM-NEXT: retw
+
+# OBJ-LABEL: <address_matrix>:
+# OBJ-NEXT: 0: 8b 00         movw (%bx,%si), %ax
+# OBJ-NEXT: 2: 8b 41 01      movw 0x1(%bx,%di), %ax
+# OBJ-NEXT: 5: 8b 42 7f      movw 0x7f(%bp,%si), %ax
+# OBJ-NEXT: 8: 8b 83 80 00   movw 0x80(%bp,%di), %ax
+# OBJ-NEXT: c: 8b 04         movw (%si), %ax
+# OBJ-NEXT: e: 8b 45 ff      movw -0x1(%di), %ax
+# OBJ-NEXT: 11: 8b 46 00      movw (%bp), %ax
+# OBJ-NEXT: 14: 8b 87 34 12   movw 0x1234(%bx), %ax
+# OBJ-NEXT: 18: c3            retw
+
+--- |
+  define void @address_matrix() { ret void }
+...
+---
+name: address_matrix
+tracksRegLiveness: true
+liveins:
+  - { reg: '$bx' }
+  - { reg: '$bp' }
+  - { reg: '$si' }
+  - { reg: '$di' }
+body: |
+  bb.0:
+    liveins: $bx, $bp, $si, $di
+    $ax = MOV16rm $bx, 1, $si, 0, $noreg
+    $ax = MOV16rm $bx, 1, $di, 1, $noreg
+    $ax = MOV16rm $bp, 1, $si, 127, $noreg
+    $ax = MOV16rm $bp, 1, $di, 128, $noreg
+    $ax = MOV16rm $si, 1, $noreg, 0, $noreg
+    $ax = MOV16rm $di, 1, $noreg, -1, $noreg
+    $ax = MOV16rm $bp, 1, $noreg, 0, $noreg
+    $ax = MOV16rm $bx, 1, $noreg, 4660, $noreg
+    RET16
+...

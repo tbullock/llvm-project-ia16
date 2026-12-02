@@ -1,0 +1,235 @@
+# RUN: split-file %s %t
+# RUN: yaml2obj %t/base.yaml -o %t/base.elf
+# RUN: llvm-ia16-mz --format=mz --ss=1 --sp=32 -o %t/base.exe %t/base.elf
+# RUN: %python %t/check.py %t/base.exe base
+# RUN: yaml2obj %t/page.yaml -o %t/page.elf
+# RUN: llvm-ia16-mz --format=mz --ss=0 --sp=496 -o %t/page.exe %t/page.elf
+# RUN: %python %t/check.py %t/page.exe page
+# RUN: yaml2obj %t/page-plus.yaml -o %t/page-plus.elf
+# RUN: llvm-ia16-mz --format=mz --ss=0 --sp=498 --max-alloc=1 -o %t/page-plus.exe %t/page-plus.elf
+# RUN: %python %t/check.py %t/page-plus.exe page-plus
+# RUN: yaml2obj %t/bss-reloc.yaml -o %t/bss-reloc.elf
+# RUN: not llvm-ia16-mz --format=mz -o %t/bss-reloc.exe %t/bss-reloc.elf 2>&1 | FileCheck %s --check-prefix=BSS-RELOC
+# RUN: yaml2obj %t/short-reloc.yaml -o %t/short-reloc.elf
+# RUN: not llvm-ia16-mz --format=mz -o %t/short-reloc.exe %t/short-reloc.elf 2>&1 | FileCheck %s --check-prefix=BSS-RELOC
+# RUN: yaml2obj %t/data-entry.yaml -o %t/data-entry.elf
+# RUN: not llvm-ia16-mz --format=mz -o %t/data-entry.exe %t/data-entry.elf 2>&1 | FileCheck %s --check-prefix=ENTRY
+# RUN: not llvm-ia16-mz --format=mz --ss=0 --sp=4 -o %t/overlap.exe %t/base.elf 2>&1 | FileCheck %s --check-prefix=STACK
+# RUN: not llvm-ia16-mz --format=mz --sp=3 -o %t/odd.exe %t/base.elf 2>&1 | FileCheck %s --check-prefix=SP
+# RUN: not llvm-ia16-mz --format=mz --ss=1 --sp=32 --max-alloc=1 -o %t/max.exe %t/base.elf 2>&1 | FileCheck %s --check-prefix=MAX
+# RUN: not llvm-ia16-mz --format=mz --ss=1 --sp=32 --min-alloc=65536 -o %t/min.exe %t/base.elf 2>&1 | FileCheck %s --check-prefix=MIN
+# RUN: yaml2obj %t/object-limit.yaml -o %t/object-limit.elf
+# RUN: llvm-ia16-mz --format=mz --ss=4097 --sp=2 -o %t/object-limit.exe %t/object-limit.elf
+# RUN: yaml2obj %t/object-over.yaml -o %t/object-over.elf
+# RUN: not llvm-ia16-mz --format=mz --ss=4097 --sp=2 -o %t/object-over.exe %t/object-over.elf 2>&1 | FileCheck %s --check-prefix=OBJECT
+
+# BSS-RELOC: MZ loader relocation must target an initialized two-byte field
+# ENTRY: MZ entry point must name executable initialized bytes
+# STACK: initial MZ stack overlaps the image or exceeds real-mode memory
+# SP: initial MZ SP must be even and at least 2
+# MAX: maximum allocation is smaller than the required minimum
+# MIN: minimum allocation including BSS and stack does not fit in 16 bits
+# OBJECT: IA-16 object 'boundary' is 65536 bytes; non-huge objects may not exceed 65535 bytes
+
+#--- check.py
+import pathlib
+import struct
+import sys
+
+data = pathlib.Path(sys.argv[1]).read_bytes()
+word = lambda offset: struct.unpack_from('<H', data, offset)[0]
+assert data[:2] == b'MZ'
+assert word(2) == len(data) % 512
+assert word(4) == (len(data) + 511) // 512
+assert word(8) * 16 <= len(data)
+assert word(8) * 16 >= word(24) + word(6) * 4
+if sys.argv[2] == 'base':
+    assert word(6) == 1 and word(8) == 2
+    assert (word(14), word(16)) == (1, 32)
+    assert (word(20), word(22)) == (0, 0)
+    assert word(10) == 2 and word(12) == 65535
+    assert (word(28), word(30)) == (1, 0)
+    assert data[32:] == bytes.fromhex('900000c3')
+else:
+    if sys.argv[2] == 'page-plus':
+        assert len(data) == 513 and word(2) == 1 and word(4) == 2
+        assert word(10) == 1 and word(12) == 1
+        assert (word(14), word(16)) == (0, 498)
+        assert data[32] == 0xc3
+        sys.exit(0)
+    assert len(data) == 512 and word(2) == 0 and word(4) == 1
+    assert word(8) == 2 and word(6) == 0
+    assert word(10) == 1 and (word(14), word(16)) == (0, 496)
+    assert data[32] == 0xc3
+
+#--- base.yaml
+--- !ELF
+FileHeader:
+  Class: ELFCLASS32
+  Data: ELFDATA2LSB
+  Type: ET_EXEC
+  Machine: EM_386
+  Entry: 0x100
+Sections:
+  - Name: .text
+    Type: SHT_PROGBITS
+    Flags: [ SHF_ALLOC, SHF_EXECINSTR ]
+    Address: 0x100
+    Content: 901000C3
+  - Name: .rel.text
+    Type: SHT_REL
+    Info: .text
+    Relocations:
+      - Offset: 0x101
+        Type: R_386_SEG16
+
+#--- page.yaml
+--- !ELF
+FileHeader:
+  Class: ELFCLASS32
+  Data: ELFDATA2LSB
+  Type: ET_EXEC
+  Machine: EM_386
+  Entry: 0
+Sections:
+  - Name: .text
+    Type: SHT_PROGBITS
+    Flags: [ SHF_ALLOC, SHF_EXECINSTR ]
+    Address: 0
+    Content: C3
+    Size: 480
+
+#--- bss-reloc.yaml
+--- !ELF
+FileHeader:
+  Class: ELFCLASS32
+  Data: ELFDATA2LSB
+  Type: ET_EXEC
+  Machine: EM_386
+  Entry: 0
+Sections:
+  - Name: .text
+    Type: SHT_PROGBITS
+    Flags: [ SHF_ALLOC, SHF_EXECINSTR ]
+    Address: 0
+    Content: C3
+  - Name: .bss
+    Type: SHT_NOBITS
+    Flags: [ SHF_ALLOC, SHF_WRITE ]
+    Address: 16
+    Size: 2
+  - Name: .rel.bss
+    Type: SHT_REL
+    Info: .bss
+    Relocations:
+      - Offset: 16
+        Type: R_386_SEG16
+
+#--- short-reloc.yaml
+--- !ELF
+FileHeader:
+  Class: ELFCLASS32
+  Data: ELFDATA2LSB
+  Type: ET_EXEC
+  Machine: EM_386
+  Entry: 0
+Sections:
+  - Name: .text
+    Type: SHT_PROGBITS
+    Flags: [ SHF_ALLOC, SHF_EXECINSTR ]
+    Address: 0
+    Content: 900000
+  - Name: .bss
+    Type: SHT_NOBITS
+    Flags: [ SHF_ALLOC, SHF_WRITE ]
+    Address: 3
+    Size: 1
+  - Name: .rel.text
+    Type: SHT_REL
+    Info: .text
+    Relocations:
+      - Offset: 2
+        Type: R_386_SEG16
+
+#--- page-plus.yaml
+--- !ELF
+FileHeader:
+  Class: ELFCLASS32
+  Data: ELFDATA2LSB
+  Type: ET_EXEC
+  Machine: EM_386
+  Entry: 0
+Sections:
+  - Name: .text
+    Type: SHT_PROGBITS
+    Flags: [ SHF_ALLOC, SHF_EXECINSTR ]
+    Address: 0
+    Content: C3
+    Size: 481
+
+#--- data-entry.yaml
+--- !ELF
+FileHeader:
+  Class: ELFCLASS32
+  Data: ELFDATA2LSB
+  Type: ET_EXEC
+  Machine: EM_386
+  Entry: 0
+Sections:
+  - Name: .data
+    Type: SHT_PROGBITS
+    Flags: [ SHF_ALLOC, SHF_WRITE ]
+    Address: 0
+    Content: C3
+
+#--- object-limit.yaml
+--- !ELF
+FileHeader:
+  Class: ELFCLASS32
+  Data: ELFDATA2LSB
+  Type: ET_EXEC
+  Machine: EM_386
+  Entry: 0
+Sections:
+  - Name: .text
+    Type: SHT_PROGBITS
+    Flags: [ SHF_ALLOC, SHF_EXECINSTR ]
+    Address: 0
+    Content: C3
+  - Name: .fardata
+    Type: SHT_NOBITS
+    Flags: [ SHF_ALLOC, SHF_WRITE ]
+    Address: 16
+    Size: 65535
+Symbols:
+  - Name: boundary
+    Type: STT_OBJECT
+    Section: .fardata
+    Value: 16
+    Size: 65535
+
+#--- object-over.yaml
+--- !ELF
+FileHeader:
+  Class: ELFCLASS32
+  Data: ELFDATA2LSB
+  Type: ET_EXEC
+  Machine: EM_386
+  Entry: 0
+Sections:
+  - Name: .text
+    Type: SHT_PROGBITS
+    Flags: [ SHF_ALLOC, SHF_EXECINSTR ]
+    Address: 0
+    Content: C3
+  - Name: .fardata
+    Type: SHT_NOBITS
+    Flags: [ SHF_ALLOC, SHF_WRITE ]
+    Address: 16
+    Size: 65536
+Symbols:
+  - Name: boundary
+    Type: STT_OBJECT
+    Section: .fardata
+    Value: 16
+    Size: 65536

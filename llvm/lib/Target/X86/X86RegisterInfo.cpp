@@ -13,6 +13,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "X86RegisterInfo.h"
+#include "Shared/X86CalleeSaved.h"
 #include "X86FrameLowering.h"
 #include "X86MachineFunctionInfo.h"
 #include "X86Subtarget.h"
@@ -34,9 +35,6 @@
 #include "llvm/Target/TargetMachine.h"
 
 using namespace llvm;
-
-#define GET_REGINFO_TARGET_DESC
-#include "X86GenRegisterInfo.inc"
 
 X86RegisterInfo::X86RegisterInfo(const Triple &TT)
     : X86GenRegisterInfo((TT.isX86_64() ? X86::RIP : X86::EIP),
@@ -229,103 +227,137 @@ X86RegisterInfo::getCalleeSavedRegs(const MachineFunction *MF) const {
   // If atribute specified, override the CSRs normally specified by the
   // calling convention and use the empty set instead.
   if (MF->getFunction().hasFnAttribute("no_callee_saved_registers"))
-    return CSR_NoRegs_SaveList;
+    return getX86CalleeSavedList(X86CalleeSavedSet::CSR_NoRegs);
 
   switch (CC) {
   case CallingConv::GHC:
   case CallingConv::HiPE:
-    return CSR_NoRegs_SaveList;
+    return getX86CalleeSavedList(X86CalleeSavedSet::CSR_NoRegs);
   case CallingConv::AnyReg:
     if (HasAVX)
-      return HasEGPR ? CSR_64_APX_AllRegs_AVX_SaveList
-                     : CSR_64_AllRegs_AVX_SaveList;
-    return HasEGPR ? CSR_64_APX_AllRegs_SaveList : CSR_64_AllRegs_SaveList;
+      return HasEGPR
+                 ? getX86CalleeSavedList(
+                       X86CalleeSavedSet::CSR_64_APX_AllRegs_AVX)
+                 : getX86CalleeSavedList(X86CalleeSavedSet::CSR_64_AllRegs_AVX);
+    return HasEGPR
+               ? getX86CalleeSavedList(X86CalleeSavedSet::CSR_64_APX_AllRegs)
+               : getX86CalleeSavedList(X86CalleeSavedSet::CSR_64_AllRegs);
   case CallingConv::PreserveMost:
     if (IsWin64)
-      return HasEGPR ? CSR_Win64_APX_RT_MostRegs_SaveList
-                     : CSR_Win64_RT_MostRegs_SaveList;
-    return CSR_64_RT_MostRegs_SaveList;
+      return HasEGPR ? getX86CalleeSavedList(
+                           X86CalleeSavedSet::CSR_Win64_APX_RT_MostRegs)
+                     : getX86CalleeSavedList(
+                           X86CalleeSavedSet::CSR_Win64_RT_MostRegs);
+    return getX86CalleeSavedList(X86CalleeSavedSet::CSR_64_RT_MostRegs);
   case CallingConv::PreserveAll:
     if (HasAVX)
-      return CSR_64_RT_AllRegs_AVX_SaveList;
-    return CSR_64_RT_AllRegs_SaveList;
+      return getX86CalleeSavedList(X86CalleeSavedSet::CSR_64_RT_AllRegs_AVX);
+    return getX86CalleeSavedList(X86CalleeSavedSet::CSR_64_RT_AllRegs);
   case CallingConv::PreserveNone:
-    return CSR_64_NoneRegs_SaveList;
+    return getX86CalleeSavedList(X86CalleeSavedSet::CSR_64_NoneRegs);
   case CallingConv::CXX_FAST_TLS:
     if (Is64Bit)
-      return MF->getInfo<X86MachineFunctionInfo>()->isSplitCSR() ?
-             CSR_64_CXX_TLS_Darwin_PE_SaveList : CSR_64_TLS_Darwin_SaveList;
+      return MF->getInfo<X86MachineFunctionInfo>()->isSplitCSR()
+                 ? getX86CalleeSavedList(
+                       X86CalleeSavedSet::CSR_64_CXX_TLS_Darwin_PE)
+                 : getX86CalleeSavedList(X86CalleeSavedSet::CSR_64_TLS_Darwin);
     break;
   case CallingConv::Intel_OCL_BI: {
     if (HasAVX512 && IsWin64)
-      return HasEGPR ? CSR_Win64_APX_Intel_OCL_BI_AVX512_SaveList
-                     : CSR_Win64_Intel_OCL_BI_AVX512_SaveList;
+      return HasEGPR ? getX86CalleeSavedList(
+                           X86CalleeSavedSet::CSR_Win64_APX_Intel_OCL_BI_AVX512)
+                     : getX86CalleeSavedList(
+                           X86CalleeSavedSet::CSR_Win64_Intel_OCL_BI_AVX512);
     if (HasAVX512 && Is64Bit)
-      return CSR_64_Intel_OCL_BI_AVX512_SaveList;
+      return getX86CalleeSavedList(
+          X86CalleeSavedSet::CSR_64_Intel_OCL_BI_AVX512);
     if (HasAVX && IsWin64)
-      return HasEGPR ? CSR_Win64_APX_Intel_OCL_BI_AVX_SaveList
-                     : CSR_Win64_Intel_OCL_BI_AVX_SaveList;
+      return HasEGPR ? getX86CalleeSavedList(
+                           X86CalleeSavedSet::CSR_Win64_APX_Intel_OCL_BI_AVX)
+                     : getX86CalleeSavedList(
+                           X86CalleeSavedSet::CSR_Win64_Intel_OCL_BI_AVX);
     if (HasAVX && Is64Bit)
-      return CSR_64_Intel_OCL_BI_AVX_SaveList;
+      return getX86CalleeSavedList(X86CalleeSavedSet::CSR_64_Intel_OCL_BI_AVX);
     if (!HasAVX && !IsWin64 && Is64Bit)
-      return CSR_64_Intel_OCL_BI_SaveList;
+      return getX86CalleeSavedList(X86CalleeSavedSet::CSR_64_Intel_OCL_BI);
     break;
   }
   case CallingConv::X86_RegCall:
     if (Is64Bit) {
       if (IsWin64) {
         if (HasSSE)
-          return HasEGPR ? CSR_Win64_APX_RegCall_SaveList
-                         : CSR_Win64_RegCall_SaveList;
-        return CSR_Win64_RegCall_NoSSE_SaveList;
+          return HasEGPR ? getX86CalleeSavedList(
+                               X86CalleeSavedSet::CSR_Win64_APX_RegCall)
+                         : getX86CalleeSavedList(
+                               X86CalleeSavedSet::CSR_Win64_RegCall);
+        return getX86CalleeSavedList(
+            X86CalleeSavedSet::CSR_Win64_RegCall_NoSSE);
       }
-      return HasSSE ? CSR_SysV64_RegCall_SaveList
-                    : CSR_SysV64_RegCall_NoSSE_SaveList;
+      return HasSSE
+                 ? getX86CalleeSavedList(X86CalleeSavedSet::CSR_SysV64_RegCall)
+                 : getX86CalleeSavedList(
+                       X86CalleeSavedSet::CSR_SysV64_RegCall_NoSSE);
     }
-    return HasSSE ? CSR_32_RegCall_SaveList : CSR_32_RegCall_NoSSE_SaveList;
+    return HasSSE
+               ? getX86CalleeSavedList(X86CalleeSavedSet::CSR_32_RegCall)
+               : getX86CalleeSavedList(X86CalleeSavedSet::CSR_32_RegCall_NoSSE);
   case CallingConv::CFGuard_Check:
     assert(!Is64Bit && "CFGuard check mechanism only used on 32-bit X86");
-    return HasSSE ? CSR_Win32_CFGuard_Check_SaveList
-                  : CSR_Win32_CFGuard_Check_NoSSE_SaveList;
+    return HasSSE ? getX86CalleeSavedList(
+                        X86CalleeSavedSet::CSR_Win32_CFGuard_Check)
+                  : getX86CalleeSavedList(
+                        X86CalleeSavedSet::CSR_Win32_CFGuard_Check_NoSSE);
   case CallingConv::Cold:
     if (Is64Bit)
-      return CSR_64_MostRegs_SaveList;
+      return getX86CalleeSavedList(X86CalleeSavedSet::CSR_64_MostRegs);
     break;
   case CallingConv::Win64:
     if (HasSSE)
-      return HasEGPR ? CSR_Win64_APX_SaveList : CSR_Win64_SaveList;
-    return CSR_Win64_NoSSE_SaveList;
+      return HasEGPR ? getX86CalleeSavedList(X86CalleeSavedSet::CSR_Win64_APX)
+                     : getX86CalleeSavedList(X86CalleeSavedSet::CSR_Win64);
+    return getX86CalleeSavedList(X86CalleeSavedSet::CSR_Win64_NoSSE);
   case CallingConv::SwiftTail:
     if (!Is64Bit)
-      return CSR_32_SaveList;
+      return getX86CalleeSavedList(X86CalleeSavedSet::CSR_32);
     if (IsWin64)
-      return HasEGPR ? CSR_Win64_APX_SwiftTail_SaveList
-                     : CSR_Win64_SwiftTail_SaveList;
-    return CSR_64_SwiftTail_SaveList;
+      return HasEGPR ? getX86CalleeSavedList(
+                           X86CalleeSavedSet::CSR_Win64_APX_SwiftTail)
+                     : getX86CalleeSavedList(
+                           X86CalleeSavedSet::CSR_Win64_SwiftTail);
+    return getX86CalleeSavedList(X86CalleeSavedSet::CSR_64_SwiftTail);
   case CallingConv::X86_64_SysV:
     if (CallsEHReturn)
-      return CSR_64EHRet_SaveList;
-    return CSR_64_SaveList;
+      return getX86CalleeSavedList(X86CalleeSavedSet::CSR_64EHRet);
+    return getX86CalleeSavedList(X86CalleeSavedSet::CSR_64);
   case CallingConv::X86_INTR:
     if (Is64Bit) {
       if (HasAVX512)
-        return HasEGPR ? CSR_64_APX_AllRegs_AVX512_SaveList
-                       : CSR_64_AllRegs_AVX512_SaveList;
+        return HasEGPR ? getX86CalleeSavedList(
+                             X86CalleeSavedSet::CSR_64_APX_AllRegs_AVX512)
+                       : getX86CalleeSavedList(
+                             X86CalleeSavedSet::CSR_64_AllRegs_AVX512);
       if (HasAVX)
-        return HasEGPR ? CSR_64_APX_AllRegs_AVX_SaveList
-                       : CSR_64_AllRegs_AVX_SaveList;
+        return HasEGPR ? getX86CalleeSavedList(
+                             X86CalleeSavedSet::CSR_64_APX_AllRegs_AVX)
+                       : getX86CalleeSavedList(
+                             X86CalleeSavedSet::CSR_64_AllRegs_AVX);
       if (HasSSE)
-        return HasEGPR ? CSR_64_APX_AllRegs_SaveList : CSR_64_AllRegs_SaveList;
-      return HasEGPR ? CSR_64_APX_AllRegs_NoSSE_SaveList
-                     : CSR_64_AllRegs_NoSSE_SaveList;
+        return HasEGPR
+                   ? getX86CalleeSavedList(
+                         X86CalleeSavedSet::CSR_64_APX_AllRegs)
+                   : getX86CalleeSavedList(X86CalleeSavedSet::CSR_64_AllRegs);
+      return HasEGPR ? getX86CalleeSavedList(
+                           X86CalleeSavedSet::CSR_64_APX_AllRegs_NoSSE)
+                     : getX86CalleeSavedList(
+                           X86CalleeSavedSet::CSR_64_AllRegs_NoSSE);
     }
     if (HasAVX512)
-      return CSR_32_AllRegs_AVX512_SaveList;
+      return getX86CalleeSavedList(X86CalleeSavedSet::CSR_32_AllRegs_AVX512);
     if (HasAVX)
-      return CSR_32_AllRegs_AVX_SaveList;
+      return getX86CalleeSavedList(X86CalleeSavedSet::CSR_32_AllRegs_AVX);
     if (HasSSE)
-      return CSR_32_AllRegs_SSE_SaveList;
-    return CSR_32_AllRegs_SaveList;
+      return getX86CalleeSavedList(X86CalleeSavedSet::CSR_32_AllRegs_SSE);
+    return getX86CalleeSavedList(X86CalleeSavedSet::CSR_32_AllRegs);
   default:
     break;
   }
@@ -335,27 +367,32 @@ X86RegisterInfo::getCalleeSavedRegs(const MachineFunction *MF) const {
                      F.getAttributes().hasAttrSomewhere(Attribute::SwiftError);
     if (IsSwiftCC) {
       if (IsWin64)
-        return HasEGPR ? CSR_Win64_APX_SwiftError_SaveList
-                       : CSR_Win64_SwiftError_SaveList;
-      return CSR_64_SwiftError_SaveList;
+        return HasEGPR ? getX86CalleeSavedList(
+                             X86CalleeSavedSet::CSR_Win64_APX_SwiftError)
+                       : getX86CalleeSavedList(
+                             X86CalleeSavedSet::CSR_Win64_SwiftError);
+      return getX86CalleeSavedList(X86CalleeSavedSet::CSR_64_SwiftError);
     }
 
     if (IsWin64 || IsUEFI64) {
       if (HasSSE)
-        return HasEGPR ? CSR_Win64_APX_SaveList : CSR_Win64_SaveList;
-      return CSR_Win64_NoSSE_SaveList;
+        return HasEGPR ? getX86CalleeSavedList(X86CalleeSavedSet::CSR_Win64_APX)
+                       : getX86CalleeSavedList(X86CalleeSavedSet::CSR_Win64);
+      return getX86CalleeSavedList(X86CalleeSavedSet::CSR_Win64_NoSSE);
     }
     if (CallsEHReturn)
-      return CSR_64EHRet_SaveList;
-    return CSR_64_SaveList;
+      return getX86CalleeSavedList(X86CalleeSavedSet::CSR_64EHRet);
+    return getX86CalleeSavedList(X86CalleeSavedSet::CSR_64);
   }
 
-  return CallsEHReturn ? CSR_32EHRet_SaveList : CSR_32_SaveList;
+  return CallsEHReturn ? getX86CalleeSavedList(X86CalleeSavedSet::CSR_32EHRet)
+                       : getX86CalleeSavedList(X86CalleeSavedSet::CSR_32);
 }
 
 const MCPhysReg *
 X86RegisterInfo::getIPRACSRegs(const MachineFunction *MF) const {
-  return Is64Bit ? CSR_IPRA_64_SaveList : CSR_IPRA_32_SaveList;
+  return Is64Bit ? getX86CalleeSavedList(X86CalleeSavedSet::CSR_IPRA_64)
+                 : getX86CalleeSavedList(X86CalleeSavedSet::CSR_IPRA_32);
 }
 
 const MCPhysReg *X86RegisterInfo::getCalleeSavedRegsViaCopy(
@@ -363,7 +400,8 @@ const MCPhysReg *X86RegisterInfo::getCalleeSavedRegsViaCopy(
   assert(MF && "Invalid MachineFunction pointer.");
   if (MF->getFunction().getCallingConv() == CallingConv::CXX_FAST_TLS &&
       MF->getInfo<X86MachineFunctionInfo>()->isSplitCSR())
-    return CSR_64_CXX_TLS_Darwin_ViaCopy_SaveList;
+    return getX86CalleeSavedList(
+        X86CalleeSavedSet::CSR_64_CXX_TLS_Darwin_ViaCopy);
   return nullptr;
 }
 
@@ -379,98 +417,120 @@ X86RegisterInfo::getCallPreservedMask(const MachineFunction &MF,
   switch (CC) {
   case CallingConv::GHC:
   case CallingConv::HiPE:
-    return CSR_NoRegs_RegMask;
+    return getX86CalleeSavedMask(X86CalleeSavedSet::CSR_NoRegs);
   case CallingConv::AnyReg:
     // Callers keep R16-R31 clobbered: callees built without EGPR or by older
     // compilers may not save them (see CSR_64_APX_AllRegs).
     if (HasAVX)
-      return CSR_64_AllRegs_AVX_RegMask;
-    return CSR_64_AllRegs_RegMask;
+      return getX86CalleeSavedMask(X86CalleeSavedSet::CSR_64_AllRegs_AVX);
+    return getX86CalleeSavedMask(X86CalleeSavedSet::CSR_64_AllRegs);
   case CallingConv::PreserveMost:
     if (IsWin64)
-      return HasEGPR ? CSR_Win64_APX_RT_MostRegs_RegMask
-                     : CSR_Win64_RT_MostRegs_RegMask;
-    return CSR_64_RT_MostRegs_RegMask;
+      return HasEGPR ? getX86CalleeSavedMask(
+                           X86CalleeSavedSet::CSR_Win64_APX_RT_MostRegs)
+                     : getX86CalleeSavedMask(
+                           X86CalleeSavedSet::CSR_Win64_RT_MostRegs);
+    return getX86CalleeSavedMask(X86CalleeSavedSet::CSR_64_RT_MostRegs);
   case CallingConv::PreserveAll:
     if (HasAVX)
-      return CSR_64_RT_AllRegs_AVX_RegMask;
-    return CSR_64_RT_AllRegs_RegMask;
+      return getX86CalleeSavedMask(X86CalleeSavedSet::CSR_64_RT_AllRegs_AVX);
+    return getX86CalleeSavedMask(X86CalleeSavedSet::CSR_64_RT_AllRegs);
   case CallingConv::PreserveNone:
-    return CSR_64_NoneRegs_RegMask;
+    return getX86CalleeSavedMask(X86CalleeSavedSet::CSR_64_NoneRegs);
   case CallingConv::CXX_FAST_TLS:
     if (Is64Bit)
-      return CSR_64_TLS_Darwin_RegMask;
+      return getX86CalleeSavedMask(X86CalleeSavedSet::CSR_64_TLS_Darwin);
     break;
   case CallingConv::Intel_OCL_BI: {
     if (HasAVX512 && IsWin64)
-      return HasEGPR ? CSR_Win64_APX_Intel_OCL_BI_AVX512_RegMask
-                     : CSR_Win64_Intel_OCL_BI_AVX512_RegMask;
+      return HasEGPR ? getX86CalleeSavedMask(
+                           X86CalleeSavedSet::CSR_Win64_APX_Intel_OCL_BI_AVX512)
+                     : getX86CalleeSavedMask(
+                           X86CalleeSavedSet::CSR_Win64_Intel_OCL_BI_AVX512);
     if (HasAVX512 && Is64Bit)
-      return CSR_64_Intel_OCL_BI_AVX512_RegMask;
+      return getX86CalleeSavedMask(
+          X86CalleeSavedSet::CSR_64_Intel_OCL_BI_AVX512);
     if (HasAVX && IsWin64)
-      return HasEGPR ? CSR_Win64_APX_Intel_OCL_BI_AVX_RegMask
-                     : CSR_Win64_Intel_OCL_BI_AVX_RegMask;
+      return HasEGPR ? getX86CalleeSavedMask(
+                           X86CalleeSavedSet::CSR_Win64_APX_Intel_OCL_BI_AVX)
+                     : getX86CalleeSavedMask(
+                           X86CalleeSavedSet::CSR_Win64_Intel_OCL_BI_AVX);
     if (HasAVX && Is64Bit)
-      return CSR_64_Intel_OCL_BI_AVX_RegMask;
+      return getX86CalleeSavedMask(X86CalleeSavedSet::CSR_64_Intel_OCL_BI_AVX);
     if (!HasAVX && !IsWin64 && Is64Bit)
-      return CSR_64_Intel_OCL_BI_RegMask;
+      return getX86CalleeSavedMask(X86CalleeSavedSet::CSR_64_Intel_OCL_BI);
     break;
   }
   case CallingConv::X86_RegCall:
     if (Is64Bit) {
       if (IsWin64) {
         if (HasSSE)
-          return HasEGPR ? CSR_Win64_APX_RegCall_RegMask
-                         : CSR_Win64_RegCall_RegMask;
-        return CSR_Win64_RegCall_NoSSE_RegMask;
+          return HasEGPR ? getX86CalleeSavedMask(
+                               X86CalleeSavedSet::CSR_Win64_APX_RegCall)
+                         : getX86CalleeSavedMask(
+                               X86CalleeSavedSet::CSR_Win64_RegCall);
+        return getX86CalleeSavedMask(
+            X86CalleeSavedSet::CSR_Win64_RegCall_NoSSE);
       }
-      return HasSSE ? CSR_SysV64_RegCall_RegMask
-                    : CSR_SysV64_RegCall_NoSSE_RegMask;
+      return HasSSE
+                 ? getX86CalleeSavedMask(X86CalleeSavedSet::CSR_SysV64_RegCall)
+                 : getX86CalleeSavedMask(
+                       X86CalleeSavedSet::CSR_SysV64_RegCall_NoSSE);
     }
-    return HasSSE ? CSR_32_RegCall_RegMask : CSR_32_RegCall_NoSSE_RegMask;
+    return HasSSE
+               ? getX86CalleeSavedMask(X86CalleeSavedSet::CSR_32_RegCall)
+               : getX86CalleeSavedMask(X86CalleeSavedSet::CSR_32_RegCall_NoSSE);
   case CallingConv::CFGuard_Check:
     if (Is64Bit) {
       if (HasSSE)
-        return HasEGPR ? CSR_Win64_APX_CFGuard_Check_RegMask
-                       : CSR_Win64_CFGuard_Check_RegMask;
-      return CSR_Win64_CFGuard_Check_NoSSE_RegMask;
+        return HasEGPR ? getX86CalleeSavedMask(
+                             X86CalleeSavedSet::CSR_Win64_APX_CFGuard_Check)
+                       : getX86CalleeSavedMask(
+                             X86CalleeSavedSet::CSR_Win64_CFGuard_Check);
+      return getX86CalleeSavedMask(
+          X86CalleeSavedSet::CSR_Win64_CFGuard_Check_NoSSE);
     }
-    return HasSSE ? CSR_Win32_CFGuard_Check_RegMask
-                  : CSR_Win32_CFGuard_Check_NoSSE_RegMask;
+    return HasSSE ? getX86CalleeSavedMask(
+                        X86CalleeSavedSet::CSR_Win32_CFGuard_Check)
+                  : getX86CalleeSavedMask(
+                        X86CalleeSavedSet::CSR_Win32_CFGuard_Check_NoSSE);
   case CallingConv::Cold:
     if (Is64Bit)
-      return CSR_64_MostRegs_RegMask;
+      return getX86CalleeSavedMask(X86CalleeSavedSet::CSR_64_MostRegs);
     break;
   case CallingConv::Win64:
-    return HasEGPR ? CSR_Win64_APX_RegMask : CSR_Win64_RegMask;
+    return HasEGPR ? getX86CalleeSavedMask(X86CalleeSavedSet::CSR_Win64_APX)
+                   : getX86CalleeSavedMask(X86CalleeSavedSet::CSR_Win64);
   case CallingConv::SwiftTail:
     if (!Is64Bit)
-      return CSR_32_RegMask;
+      return getX86CalleeSavedMask(X86CalleeSavedSet::CSR_32);
     if (IsWin64)
-      return HasEGPR ? CSR_Win64_APX_SwiftTail_RegMask
-                     : CSR_Win64_SwiftTail_RegMask;
-    return CSR_64_SwiftTail_RegMask;
+      return HasEGPR ? getX86CalleeSavedMask(
+                           X86CalleeSavedSet::CSR_Win64_APX_SwiftTail)
+                     : getX86CalleeSavedMask(
+                           X86CalleeSavedSet::CSR_Win64_SwiftTail);
+    return getX86CalleeSavedMask(X86CalleeSavedSet::CSR_64_SwiftTail);
   case CallingConv::X86_64_SysV:
-    return CSR_64_RegMask;
+    return getX86CalleeSavedMask(X86CalleeSavedSet::CSR_64);
   case CallingConv::X86_INTR:
     // Callers keep R16-R31 clobbered: callees built without EGPR or by older
     // compilers may not save them (see CSR_64_APX_AllRegs).
     if (Is64Bit) {
       if (HasAVX512)
-        return CSR_64_AllRegs_AVX512_RegMask;
+        return getX86CalleeSavedMask(X86CalleeSavedSet::CSR_64_AllRegs_AVX512);
       if (HasAVX)
-        return CSR_64_AllRegs_AVX_RegMask;
+        return getX86CalleeSavedMask(X86CalleeSavedSet::CSR_64_AllRegs_AVX);
       if (HasSSE)
-        return CSR_64_AllRegs_RegMask;
-      return CSR_64_AllRegs_NoSSE_RegMask;
+        return getX86CalleeSavedMask(X86CalleeSavedSet::CSR_64_AllRegs);
+      return getX86CalleeSavedMask(X86CalleeSavedSet::CSR_64_AllRegs_NoSSE);
     }
     if (HasAVX512)
-      return CSR_32_AllRegs_AVX512_RegMask;
+      return getX86CalleeSavedMask(X86CalleeSavedSet::CSR_32_AllRegs_AVX512);
     if (HasAVX)
-      return CSR_32_AllRegs_AVX_RegMask;
+      return getX86CalleeSavedMask(X86CalleeSavedSet::CSR_32_AllRegs_AVX);
     if (HasSSE)
-      return CSR_32_AllRegs_SSE_RegMask;
-    return CSR_32_AllRegs_RegMask;
+      return getX86CalleeSavedMask(X86CalleeSavedSet::CSR_32_AllRegs_SSE);
+    return getX86CalleeSavedMask(X86CalleeSavedSet::CSR_32_AllRegs);
   default:
     break;
   }
@@ -483,26 +543,29 @@ X86RegisterInfo::getCallPreservedMask(const MachineFunction &MF,
                      F.getAttributes().hasAttrSomewhere(Attribute::SwiftError);
     if (IsSwiftCC) {
       if (IsWin64)
-        return HasEGPR ? CSR_Win64_APX_SwiftError_RegMask
-                       : CSR_Win64_SwiftError_RegMask;
-      return CSR_64_SwiftError_RegMask;
+        return HasEGPR ? getX86CalleeSavedMask(
+                             X86CalleeSavedSet::CSR_Win64_APX_SwiftError)
+                       : getX86CalleeSavedMask(
+                             X86CalleeSavedSet::CSR_Win64_SwiftError);
+      return getX86CalleeSavedMask(X86CalleeSavedSet::CSR_64_SwiftError);
     }
 
     if (IsWin64 || IsUEFI64)
-      return HasEGPR ? CSR_Win64_APX_RegMask : CSR_Win64_RegMask;
-    return CSR_64_RegMask;
+      return HasEGPR ? getX86CalleeSavedMask(X86CalleeSavedSet::CSR_Win64_APX)
+                     : getX86CalleeSavedMask(X86CalleeSavedSet::CSR_Win64);
+    return getX86CalleeSavedMask(X86CalleeSavedSet::CSR_64);
   }
 
-  return CSR_32_RegMask;
+  return getX86CalleeSavedMask(X86CalleeSavedSet::CSR_32);
 }
 
 const uint32_t*
 X86RegisterInfo::getNoPreservedMask() const {
-  return CSR_NoRegs_RegMask;
+  return getX86CalleeSavedMask(X86CalleeSavedSet::CSR_NoRegs);
 }
 
 const uint32_t *X86RegisterInfo::getDarwinTLSCallPreservedMask() const {
-  return CSR_64_TLS_Darwin_RegMask;
+  return getX86CalleeSavedMask(X86CalleeSavedSet::CSR_64_TLS_Darwin);
 }
 
 BitVector X86RegisterInfo::getReservedRegs(const MachineFunction &MF) const {

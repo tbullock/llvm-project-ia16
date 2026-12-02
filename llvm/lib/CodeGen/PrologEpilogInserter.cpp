@@ -49,6 +49,7 @@
 #include "llvm/IR/Function.h"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/InitializePasses.h"
+#include "llvm/MC/MCAsmInfo.h"
 #include "llvm/Pass.h"
 #include "llvm/Support/CodeGen.h"
 #include "llvm/Support/Debug.h"
@@ -1447,6 +1448,18 @@ bool PEIImpl::replaceFrameIndexDebugInstr(MachineFunction &MF, MachineInstr &MI,
         DIExpr = DIExpression::prependOpcodes(DIExpr, Ops, WithStackValue);
         // Make the DBG_VALUE direct.
         MI.getDebugOffset().ChangeToRegister(0, false);
+      }
+      // An explicit load of a spilled pointer must use the spill's width,
+      // which may be smaller than the CU address width. Leave plain memory
+      // locations implicit, and do not reinterpret offset-only expressions.
+      if (MI.isIndirectDebugValue() &&
+          MF.getFrameInfo().isSpillSlotObjectIndex(FrameIdx) && Size > 0 &&
+          Size < MF.getTarget().getMCAsmInfo().getCodePointerSize() &&
+          DIExpr->getNumElements() > 0 &&
+          DIExpr->getElement(0) == dwarf::DW_OP_deref) {
+        SmallVector<uint64_t, 4> Ops{dwarf::DW_OP_deref_size, Size};
+        llvm::append_range(Ops, DIExpr->getElements().drop_front());
+        DIExpr = DIExpression::get(MF.getFunction().getContext(), Ops);
       }
       DIExpr = TRI.prependOffsetExpression(DIExpr, PrependFlags, Offset);
     } else {

@@ -1,0 +1,7 @@
+# RUN: FileCheck %s --input-file=%S/../../../docs/IA16ABI.rst --implicit-check-not='version 0.1'
+
+# CHECK: IA-16 C and Segmented ELF ABI, v0.5
+# CHECK: ``__IA16_ABI_VERSION__`` as ``0x000500``
+# CHECK: ``IA16-ABI:0.5``
+# CHECK: protected-mode huge-pointer ABI in version 0.5
+# CHECK: Excluded from v0.5

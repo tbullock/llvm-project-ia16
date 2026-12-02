@@ -108,6 +108,12 @@ struct ParserCallbacks {
     bool UnifiedLTO;
   };
 
+  /// Structural module information, available without deserializing IR.
+  struct BitcodeModuleInfo {
+    std::string TargetTriple;
+    bool HasModuleMetadata = false;
+  };
+
   /// Represents a module in a bitcode file.
   class BitcodeModule {
     // This covers the identification (if present) and module blocks.
@@ -166,6 +172,10 @@ struct ParserCallbacks {
     /// Returns information about the module to be used for LTO: whether to
     /// compile with ThinLTO, and whether it has a summary.
     LLVM_ABI Expected<BitcodeLTOInfo> getLTOInfo();
+
+    /// Scan this module's original triple and module-level metadata presence.
+    /// Unlike getLazyModule(), this also supports minimized ThinLTO input.
+    LLVM_ABI Expected<BitcodeModuleInfo> getModuleInfo();
 
     /// Parse the specified bitcode buffer, returning the module summary index.
     LLVM_ABI Expected<std::unique_ptr<ModuleSummaryIndex>> getSummary();

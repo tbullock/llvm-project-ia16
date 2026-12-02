@@ -1,0 +1,49 @@
+# REQUIRES: ia16-registered-target
+# RUN: split-file %s %t
+# RUN: not --crash llc -mtriple=ia16-unknown-none-elf -run-pass=prolog-epilog %t/overpop.mir -o /dev/null 2>&1 | FileCheck %s
+# RUN: not --crash llc -mtriple=ia16-unknown-none-elf -run-pass=prolog-epilog %t/large.mir -o /dev/null 2>&1 | FileCheck %s
+# RUN: not --crash llc -mtriple=ia16-unknown-none-elf -run-pass=prolog-epilog %t/odd.mir -o /dev/null 2>&1 | FileCheck %s
+# CHECK: IA-16 call stack adjustment exceeds word-aligned 16-bit range
+
+#--- overpop.mir
+--- |
+  define void @overpop() { ret void }
+...
+---
+name: overpop
+frameInfo:
+  adjustsStack: true
+body: |
+  bb.0:
+    IA16_ADJCALLSTACKDOWN 2, 0, implicit-def $sp, implicit $sp
+    IA16_ADJCALLSTACKUP 2, 4, implicit-def $sp, implicit $sp
+    RET16
+...
+#--- large.mir
+--- |
+  define void @large() { ret void }
+...
+---
+name: large
+frameInfo:
+  adjustsStack: true
+body: |
+  bb.0:
+    IA16_ADJCALLSTACKDOWN 65536, 0, implicit-def $sp, implicit $sp
+    IA16_ADJCALLSTACKUP 65536, 0, implicit-def $sp, implicit $sp
+    RET16
+...
+#--- odd.mir
+--- |
+  define void @odd() { ret void }
+...
+---
+name: odd
+frameInfo:
+  adjustsStack: true
+body: |
+  bb.0:
+    IA16_ADJCALLSTACKDOWN 3, 0, implicit-def $sp, implicit $sp
+    IA16_ADJCALLSTACKUP 3, 0, implicit-def $sp, implicit $sp
+    RET16
+...

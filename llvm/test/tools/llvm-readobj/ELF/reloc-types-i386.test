@@ -46,8 +46,14 @@
 # LLVM: Type: R_386_TLS_DESC (41)
 # LLVM: Type: R_386_IRELATIVE (42)
 # LLVM: Type: R_386_GOT32X (43)
+# LLVM: Type: R_386_SEG16 (45)
+# LLVM: Type: R_386_SUB16 (46)
+# LLVM: Type: R_386_SUB32 (47)
+# LLVM: Type: R_386_HUGE8 (49)
+# LLVM: Type: R_386_OFF16 (50)
+# LLVM: Type: R_386_SEL16 (51)
 
-# GNU:      Relocation section '.rel.text' at offset 0x34 contains 41 entries:
+# GNU:      Relocation section '.rel.text' at offset 0x34 contains 47 entries:
 # GNU-NEXT:  Offset     Info    Type                Sym. Value  Symbol's Name
 # GNU-NEXT: 00000002  00000100 R_386_NONE             00000000   foo
 # GNU-NEXT: 00000008  00000101 R_386_32               00000000   foo
@@ -90,6 +96,12 @@
 # GNU-NEXT: 000000e6  00000129 R_386_TLS_DESC         00000000   foo
 # GNU-NEXT: 000000ec  0000012a R_386_IRELATIVE        00000000   foo
 # GNU-NEXT: 000000f2  0000012b R_386_GOT32X           00000000   foo
+# GNU-NEXT: 000000f8  0000012d R_386_SEG16            00000000   foo
+# GNU-NEXT: 000000fe  0000012e R_386_SUB16            00000000   foo
+# GNU-NEXT: 00000104  0000012f R_386_SUB32            00000000   foo
+# GNU-NEXT: 0000010a  00000131 R_386_HUGE8            00000000   foo
+# GNU-NEXT: 00000110  00000132 R_386_OFF16             00000000   foo
+# GNU-NEXT: 00000116  00000133 R_386_SEL16             00000000   foo
 
 --- !ELF
 FileHeader:
@@ -224,6 +236,24 @@ Sections:
         Symbol: foo
       - Offset: 0x00000000000000F2
         Type:   R_386_GOT32X
+        Symbol: foo
+      - Offset: 0x00000000000000F8
+        Type:   R_386_SEG16
+        Symbol: foo
+      - Offset: 0x00000000000000FE
+        Type:   R_386_SUB16
+        Symbol: foo
+      - Offset: 0x0000000000000104
+        Type:   R_386_SUB32
+        Symbol: foo
+      - Offset: 0x000000000000010A
+        Type:   R_386_HUGE8
+        Symbol: foo
+      - Offset: 0x0000000000000110
+        Type:   R_386_OFF16
+        Symbol: foo
+      - Offset: 0x0000000000000116
+        Type:   R_386_SEL16
         Symbol: foo
 Symbols:
   - Name:    foo

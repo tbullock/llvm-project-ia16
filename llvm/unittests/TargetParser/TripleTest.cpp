@@ -80,6 +80,20 @@ TEST(TripleTest, BasicParsing) {
 TEST(TripleTest, ParsedIDs) {
   Triple T;
 
+  T = Triple("ia16-pc-dos-elf");
+  EXPECT_EQ(Triple::ia16, T.getArch());
+  EXPECT_EQ(Triple::PC, T.getVendor());
+  EXPECT_EQ(Triple::DOS, T.getOS());
+  EXPECT_EQ(Triple::UnknownEnvironment, T.getEnvironment());
+  EXPECT_EQ(Triple::ELF, T.getObjectFormat());
+  EXPECT_TRUE(T.isOSDOS());
+
+  T = Triple("ia16-unknown-none-elf");
+  EXPECT_EQ(Triple::ia16, T.getArch());
+  EXPECT_EQ(Triple::UnknownVendor, T.getVendor());
+  EXPECT_EQ(Triple::UnknownOS, T.getOS());
+  EXPECT_EQ(Triple::ELF, T.getObjectFormat());
+
   T = Triple("i386-apple-darwin");
   EXPECT_EQ(Triple::x86, T.getArch());
   EXPECT_EQ(Triple::Apple, T.getVendor());
@@ -1959,6 +1973,7 @@ TEST(TripleTest, Normalization) {
   EXPECT_EQ("unknown-unknown-linux", Triple::normalize("linux"));
 
   EXPECT_EQ("x86_64-unknown-linux-gnu", Triple::normalize("x86_64-gnu-linux"));
+  EXPECT_EQ("ia16-pc-dos-elf", Triple::normalize("pc-dos-ia16-elf"));
 
   EXPECT_EQ("a-unknown-unknown",
             Triple::normalize("a", Triple::CanonicalForm::THREE_IDENT));
@@ -2273,6 +2288,12 @@ TEST(TripleTest, BitWidthChecks) {
   EXPECT_EQ(T.getArchPointerBitWidth(), 64U);
 
   T.setArch(Triple::msp430);
+  EXPECT_TRUE(T.isArch16Bit());
+  EXPECT_FALSE(T.isArch32Bit());
+  EXPECT_FALSE(T.isArch64Bit());
+  EXPECT_EQ(T.getArchPointerBitWidth(), 16U);
+
+  T.setArch(Triple::ia16);
   EXPECT_TRUE(T.isArch16Bit());
   EXPECT_FALSE(T.isArch32Bit());
   EXPECT_FALSE(T.isArch64Bit());
@@ -3256,6 +3277,10 @@ TEST(TripleTest, CheckValidOSVersion) {
 }
 
 TEST(TripleTest, FileFormat) {
+  EXPECT_EQ(Triple::ELF, Triple("ia16-unknown-none-elf").getObjectFormat());
+  EXPECT_EQ(Triple::ELF, Triple("ia16-pc-dos-elf").getObjectFormat());
+  EXPECT_EQ(Triple::ELF, Triple("ia16-pc-dos").getObjectFormat());
+
   EXPECT_EQ(Triple::ELF, Triple("i686-unknown-linux-gnu").getObjectFormat());
   EXPECT_EQ(Triple::ELF, Triple("i686-unknown-freebsd").getObjectFormat());
   EXPECT_EQ(Triple::ELF, Triple("i686-unknown-netbsd").getObjectFormat());
@@ -4109,6 +4134,39 @@ TEST(DataLayoutTest, UEFI) {
   EXPECT_THAT(TT.computeDataLayout(), testing::HasSubstr("-m:w-"));
 }
 
+TEST(DataLayoutTest, IA16SegmentedPointers) {
+  Triple TT("ia16-pc-dos-elf");
+
+  EXPECT_EQ("e-m:e-P4-p:16:16-p1:32:16:16:16-p2:32:16:16:32-"
+            "p3:16:16-p4:16:16-p5:32:16:16:16-i32:16-i64:16-"
+            "f32:16-f64:16-a:0:16-ni:2-n8:16-S16-A3",
+            TT.computeDataLayout());
+}
+
+TEST(DataLayoutTest, IA16MemoryModelDefaultGlobals) {
+  Triple TT("ia16-pc-dos-elf");
+  std::string NearDL = TT.computeDataLayout();
+  std::string FarDL = NearDL;
+  FarDL.insert(9, "G1-");
+  std::string FarCodeDL = NearDL;
+  FarCodeDL.replace(6, 3, "P5-");
+  std::string FarCodeDataDL = FarDL;
+  FarCodeDataDL.replace(6, 3, "P5-");
+  EXPECT_EQ(FarDL, TT.computeDataLayout("compact"));
+  EXPECT_EQ(FarCodeDataDL, TT.computeDataLayout("large"));
+  for (StringRef ABI : {"tiny", "small"})
+    EXPECT_EQ(NearDL, TT.computeDataLayout(ABI));
+  for (StringRef ABI : {"medium", "huge"})
+    EXPECT_EQ(FarCodeDL, TT.computeDataLayout(ABI));
+  for (StringRef T : {"i386-unknown-linux-gnu", "i386-unknown-unknown-code16",
+                      "x86_64-unknown-linux-gnu"}) {
+    Triple Control(T);
+    EXPECT_EQ(Control.computeDataLayout(),
+              Control.computeDataLayout("compact"));
+    EXPECT_EQ(Control.computeDataLayout(), Control.computeDataLayout("large"));
+  }
+}
+
 TEST(TripleTest, WindowsOrUEFI) {
   EXPECT_TRUE(Triple("x86_64-pc-windows-msvc").isOSWindowsOrUEFI());
   EXPECT_TRUE(Triple("x86_64-w64-windows-gnu").isOSWindowsOrUEFI());
@@ -4117,6 +4175,8 @@ TEST(TripleTest, WindowsOrUEFI) {
 }
 
 TEST(TripleTest, DefaultWCharSize) {
+  EXPECT_EQ(2u, Triple("ia16-unknown-none-elf").getDefaultWCharSize());
+  EXPECT_EQ(2u, Triple("ia16-pc-dos-elf").getDefaultWCharSize());
   EXPECT_EQ(4u, Triple("x86_64-unknown-linux-gnu").getDefaultWCharSize());
   EXPECT_EQ(4u, Triple("aarch64-unknown-linux-gnu").getDefaultWCharSize());
   EXPECT_EQ(4u, Triple("riscv64-unknown-linux-gnu").getDefaultWCharSize());

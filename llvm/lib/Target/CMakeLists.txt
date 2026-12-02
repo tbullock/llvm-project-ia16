@@ -31,6 +31,10 @@ if (NOT BUILD_SHARED_LIBS AND NOT APPLE AND
   set(CMAKE_CXX_VISIBILITY_PRESET hidden)
 endif()
 
+if("X86" IN_LIST LLVM_TARGETS_TO_BUILD OR "IA16" IN_LIST LLVM_TARGETS_TO_BUILD)
+  add_subdirectory(X86/Shared)
+endif()
+
 foreach(t ${LLVM_TARGETS_TO_BUILD})
   message(STATUS "Targeting ${t}")
   add_subdirectory(${t})

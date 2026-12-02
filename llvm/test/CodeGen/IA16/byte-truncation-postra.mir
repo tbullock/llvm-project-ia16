@@ -1,0 +1,417 @@
+# REQUIRES: ia16-registered-target
+# RUN: llc -mtriple=ia16-pc-dos-elf -mcpu=i8086 -run-pass=postrapseudos -verify-machineinstrs %s -o - | FileCheck %s
+# Eight byte destinations × four genuinely byte-addressable word sources.
+--- |
+  define void @copy_ax_al() { ret void }
+  define void @copy_ax_ah() { ret void }
+  define void @copy_ax_bl() { ret void }
+  define void @copy_ax_bh() { ret void }
+  define void @copy_ax_cl() { ret void }
+  define void @copy_ax_ch() { ret void }
+  define void @copy_ax_dl() { ret void }
+  define void @copy_ax_dh() { ret void }
+  define void @copy_bx_al() { ret void }
+  define void @copy_bx_ah() { ret void }
+  define void @copy_bx_bl() { ret void }
+  define void @copy_bx_bh() { ret void }
+  define void @copy_bx_cl() { ret void }
+  define void @copy_bx_ch() { ret void }
+  define void @copy_bx_dl() { ret void }
+  define void @copy_bx_dh() { ret void }
+  define void @copy_cx_al() { ret void }
+  define void @copy_cx_ah() { ret void }
+  define void @copy_cx_bl() { ret void }
+  define void @copy_cx_bh() { ret void }
+  define void @copy_cx_cl() { ret void }
+  define void @copy_cx_ch() { ret void }
+  define void @copy_cx_dl() { ret void }
+  define void @copy_cx_dh() { ret void }
+  define void @copy_dx_al() { ret void }
+  define void @copy_dx_ah() { ret void }
+  define void @copy_dx_bl() { ret void }
+  define void @copy_dx_bh() { ret void }
+  define void @copy_dx_cl() { ret void }
+  define void @copy_dx_ch() { ret void }
+  define void @copy_dx_dl() { ret void }
+  define void @copy_dx_dh() { ret void }
+...
+# CHECK-LABEL: name: copy_ax_al
+# CHECK-NOT: IA16_TRUNC16_8
+---
+name: copy_ax_al
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $ax
+    $al = IA16_TRUNC16_8 $ax
+    RET16 implicit $al
+...
+# CHECK-LABEL: name: copy_ax_ah
+# CHECK-NOT: IA16_TRUNC16_8
+# CHECK: $ah = MOV8rr $al
+---
+name: copy_ax_ah
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $ax
+    $ah = IA16_TRUNC16_8 $ax
+    RET16 implicit $ah
+...
+# CHECK-LABEL: name: copy_ax_bl
+# CHECK-NOT: IA16_TRUNC16_8
+# CHECK: $bl = MOV8rr $al
+---
+name: copy_ax_bl
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $ax
+    $bl = IA16_TRUNC16_8 $ax
+    RET16 implicit $bl
+...
+# CHECK-LABEL: name: copy_ax_bh
+# CHECK-NOT: IA16_TRUNC16_8
+# CHECK: $bh = MOV8rr $al
+---
+name: copy_ax_bh
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $ax
+    $bh = IA16_TRUNC16_8 $ax
+    RET16 implicit $bh
+...
+# CHECK-LABEL: name: copy_ax_cl
+# CHECK-NOT: IA16_TRUNC16_8
+# CHECK: $cl = MOV8rr $al
+---
+name: copy_ax_cl
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $ax
+    $cl = IA16_TRUNC16_8 $ax
+    RET16 implicit $cl
+...
+# CHECK-LABEL: name: copy_ax_ch
+# CHECK-NOT: IA16_TRUNC16_8
+# CHECK: $ch = MOV8rr $al
+---
+name: copy_ax_ch
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $ax
+    $ch = IA16_TRUNC16_8 $ax
+    RET16 implicit $ch
+...
+# CHECK-LABEL: name: copy_ax_dl
+# CHECK-NOT: IA16_TRUNC16_8
+# CHECK: $dl = MOV8rr $al
+---
+name: copy_ax_dl
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $ax
+    $dl = IA16_TRUNC16_8 $ax
+    RET16 implicit $dl
+...
+# CHECK-LABEL: name: copy_ax_dh
+# CHECK-NOT: IA16_TRUNC16_8
+# CHECK: $dh = MOV8rr $al
+---
+name: copy_ax_dh
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $ax
+    $dh = IA16_TRUNC16_8 $ax
+    RET16 implicit $dh
+...
+# CHECK-LABEL: name: copy_bx_al
+# CHECK-NOT: IA16_TRUNC16_8
+# CHECK: $al = MOV8rr $bl
+---
+name: copy_bx_al
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $bx
+    $al = IA16_TRUNC16_8 $bx
+    RET16 implicit $al
+...
+# CHECK-LABEL: name: copy_bx_ah
+# CHECK-NOT: IA16_TRUNC16_8
+# CHECK: $ah = MOV8rr $bl
+---
+name: copy_bx_ah
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $bx
+    $ah = IA16_TRUNC16_8 $bx
+    RET16 implicit $ah
+...
+# CHECK-LABEL: name: copy_bx_bl
+# CHECK-NOT: IA16_TRUNC16_8
+---
+name: copy_bx_bl
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $bx
+    $bl = IA16_TRUNC16_8 $bx
+    RET16 implicit $bl
+...
+# CHECK-LABEL: name: copy_bx_bh
+# CHECK-NOT: IA16_TRUNC16_8
+# CHECK: $bh = MOV8rr $bl
+---
+name: copy_bx_bh
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $bx
+    $bh = IA16_TRUNC16_8 $bx
+    RET16 implicit $bh
+...
+# CHECK-LABEL: name: copy_bx_cl
+# CHECK-NOT: IA16_TRUNC16_8
+# CHECK: $cl = MOV8rr $bl
+---
+name: copy_bx_cl
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $bx
+    $cl = IA16_TRUNC16_8 $bx
+    RET16 implicit $cl
+...
+# CHECK-LABEL: name: copy_bx_ch
+# CHECK-NOT: IA16_TRUNC16_8
+# CHECK: $ch = MOV8rr $bl
+---
+name: copy_bx_ch
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $bx
+    $ch = IA16_TRUNC16_8 $bx
+    RET16 implicit $ch
+...
+# CHECK-LABEL: name: copy_bx_dl
+# CHECK-NOT: IA16_TRUNC16_8
+# CHECK: $dl = MOV8rr $bl
+---
+name: copy_bx_dl
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $bx
+    $dl = IA16_TRUNC16_8 $bx
+    RET16 implicit $dl
+...
+# CHECK-LABEL: name: copy_bx_dh
+# CHECK-NOT: IA16_TRUNC16_8
+# CHECK: $dh = MOV8rr $bl
+---
+name: copy_bx_dh
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $bx
+    $dh = IA16_TRUNC16_8 $bx
+    RET16 implicit $dh
+...
+# CHECK-LABEL: name: copy_cx_al
+# CHECK-NOT: IA16_TRUNC16_8
+# CHECK: $al = MOV8rr $cl
+---
+name: copy_cx_al
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $cx
+    $al = IA16_TRUNC16_8 $cx
+    RET16 implicit $al
+...
+# CHECK-LABEL: name: copy_cx_ah
+# CHECK-NOT: IA16_TRUNC16_8
+# CHECK: $ah = MOV8rr $cl
+---
+name: copy_cx_ah
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $cx
+    $ah = IA16_TRUNC16_8 $cx
+    RET16 implicit $ah
+...
+# CHECK-LABEL: name: copy_cx_bl
+# CHECK-NOT: IA16_TRUNC16_8
+# CHECK: $bl = MOV8rr $cl
+---
+name: copy_cx_bl
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $cx
+    $bl = IA16_TRUNC16_8 $cx
+    RET16 implicit $bl
+...
+# CHECK-LABEL: name: copy_cx_bh
+# CHECK-NOT: IA16_TRUNC16_8
+# CHECK: $bh = MOV8rr $cl
+---
+name: copy_cx_bh
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $cx
+    $bh = IA16_TRUNC16_8 $cx
+    RET16 implicit $bh
+...
+# CHECK-LABEL: name: copy_cx_cl
+# CHECK-NOT: IA16_TRUNC16_8
+---
+name: copy_cx_cl
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $cx
+    $cl = IA16_TRUNC16_8 $cx
+    RET16 implicit $cl
+...
+# CHECK-LABEL: name: copy_cx_ch
+# CHECK-NOT: IA16_TRUNC16_8
+# CHECK: $ch = MOV8rr $cl
+---
+name: copy_cx_ch
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $cx
+    $ch = IA16_TRUNC16_8 $cx
+    RET16 implicit $ch
+...
+# CHECK-LABEL: name: copy_cx_dl
+# CHECK-NOT: IA16_TRUNC16_8
+# CHECK: $dl = MOV8rr $cl
+---
+name: copy_cx_dl
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $cx
+    $dl = IA16_TRUNC16_8 $cx
+    RET16 implicit $dl
+...
+# CHECK-LABEL: name: copy_cx_dh
+# CHECK-NOT: IA16_TRUNC16_8
+# CHECK: $dh = MOV8rr $cl
+---
+name: copy_cx_dh
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $cx
+    $dh = IA16_TRUNC16_8 $cx
+    RET16 implicit $dh
+...
+# CHECK-LABEL: name: copy_dx_al
+# CHECK-NOT: IA16_TRUNC16_8
+# CHECK: $al = MOV8rr $dl
+---
+name: copy_dx_al
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $dx
+    $al = IA16_TRUNC16_8 $dx
+    RET16 implicit $al
+...
+# CHECK-LABEL: name: copy_dx_ah
+# CHECK-NOT: IA16_TRUNC16_8
+# CHECK: $ah = MOV8rr $dl
+---
+name: copy_dx_ah
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $dx
+    $ah = IA16_TRUNC16_8 $dx
+    RET16 implicit $ah
+...
+# CHECK-LABEL: name: copy_dx_bl
+# CHECK-NOT: IA16_TRUNC16_8
+# CHECK: $bl = MOV8rr $dl
+---
+name: copy_dx_bl
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $dx
+    $bl = IA16_TRUNC16_8 $dx
+    RET16 implicit $bl
+...
+# CHECK-LABEL: name: copy_dx_bh
+# CHECK-NOT: IA16_TRUNC16_8
+# CHECK: $bh = MOV8rr $dl
+---
+name: copy_dx_bh
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $dx
+    $bh = IA16_TRUNC16_8 $dx
+    RET16 implicit $bh
+...
+# CHECK-LABEL: name: copy_dx_cl
+# CHECK-NOT: IA16_TRUNC16_8
+# CHECK: $cl = MOV8rr $dl
+---
+name: copy_dx_cl
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $dx
+    $cl = IA16_TRUNC16_8 $dx
+    RET16 implicit $cl
+...
+# CHECK-LABEL: name: copy_dx_ch
+# CHECK-NOT: IA16_TRUNC16_8
+# CHECK: $ch = MOV8rr $dl
+---
+name: copy_dx_ch
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $dx
+    $ch = IA16_TRUNC16_8 $dx
+    RET16 implicit $ch
+...
+# CHECK-LABEL: name: copy_dx_dl
+# CHECK-NOT: IA16_TRUNC16_8
+---
+name: copy_dx_dl
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $dx
+    $dl = IA16_TRUNC16_8 $dx
+    RET16 implicit $dl
+...
+# CHECK-LABEL: name: copy_dx_dh
+# CHECK-NOT: IA16_TRUNC16_8
+# CHECK: $dh = MOV8rr $dl
+---
+name: copy_dx_dh
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $dx
+    $dh = IA16_TRUNC16_8 $dx
+    RET16 implicit $dh
+...

@@ -144,6 +144,12 @@ void FunctionLoweringInfo::set(const Function &fn, MachineFunction &mf,
         // do this if there is an extra alignment requirement.
         if (AI->isStaticAlloca() && (MF->getFrameInfo().isStackRealignable() ||
                                      Alignment <= StackAlign)) {
+          if (MF->getTarget().getTargetTriple().getArch() == Triple::ia16) {
+            auto Size = AI->getAllocationSize(MF->getDataLayout());
+            if (!Size || Size->isScalable() || Size->getKnownMinValue() > 65535)
+              report_fatal_error(
+                  "IA-16 static allocation exceeds stack segment");
+          }
           TypeSize AllocaSize = AI->getAllocationSize(MF->getDataLayout())
                                     .value_or(TypeSize::getZero());
           uint64_t TySize = AllocaSize.getKnownMinValue();
@@ -178,8 +184,15 @@ void FunctionLoweringInfo::set(const Function &fn, MachineFunction &mf,
           // a single dynamic allocation instead of using a separate
           // stack allocation for each one.
           // Inform the Frame Information that we have variable-sized objects.
-          MF->getFrameInfo().CreateVariableSizedObject(
-              Alignment <= StackAlign ? Align(1) : Alignment, AI);
+          // IA16 aligns each dynamic allocation explicitly after subtracting
+          // its guarded extent. Its BP-relative fixed frame needs only the
+          // normal stack alignment; propagating a dynamic object's alignment
+          // would also overalign spill slots and inflate the fixed frame.
+          Align FrameAlignment =
+              MF->getTarget().getTargetTriple().getArch() == Triple::ia16
+                  ? Align(1)
+                  : (Alignment <= StackAlign ? Align(1) : Alignment);
+          MF->getFrameInfo().CreateVariableSizedObject(FrameAlignment, AI);
         }
       } else if (auto *Call = dyn_cast<CallBase>(&I)) {
         // Look for inline asm that clobbers the SP register.

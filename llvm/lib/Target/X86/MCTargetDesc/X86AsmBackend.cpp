@@ -34,6 +34,7 @@
 #include "llvm/MC/MCValue.h"
 #include "llvm/MC/TargetRegistry.h"
 #include "llvm/Support/ErrorHandling.h"
+#include "llvm/Support/MathExtras.h"
 #include "llvm/Support/raw_ostream.h"
 
 using namespace llvm;
@@ -751,8 +752,18 @@ void X86AsmBackend::applyFixup(const MCFragment &F, const MCFixup &Fixup,
   // Unresolved fixups have unknown signedness to allow `jmp foo+0xffffffff`.
   if (Size && Size < 8) {
     bool Signed = IsResolved && Fixup.isPCRel();
+    // IA-16 rel16 transfers wrap the 16-bit IP within the current segment.
+    // Resolved differences therefore span [-65536, 65535], matching PC16
+    // relocation handling. Segment placement/extent remains a linker check.
+    bool IA16Wrap = Signed && Size == 2 &&
+                    STI.getTargetTriple().getArch() == Triple::ia16 &&
+                    STI.hasFeature(X86::Is16Bit);
     uint64_t Mask = ~uint64_t(0) << (Size * 8 - (Signed ? 1 : 0));
-    if ((Value & Mask) && (Signed ? (Value & Mask) != Mask : (-Value & Mask)))
+    bool Overflow =
+        IA16Wrap ? !isInt<17>(Value)
+                 : (Value & Mask) &&
+                       (Signed ? (Value & Mask) != Mask : (-Value & Mask));
+    if (Overflow)
       getContext().reportError(Fixup.getLoc(),
                                "value of " + Twine(int64_t(Value)) +
                                    " is too large for field of " + Twine(Size) +
@@ -767,7 +778,17 @@ bool X86AsmBackend::mayNeedRelaxation(unsigned Opcode,
                                       ArrayRef<MCOperand> Operands,
                                       const MCSubtargetInfo &STI) const {
   unsigned SkipOperands = X86::isCCMPCC(Opcode) ? 2 : 0;
-  return isRelaxableBranch(Opcode) ||
+  bool RelaxableBranch = isRelaxableBranch(Opcode);
+  // The 8086 through 80286 only have the rel8 conditional-branch encoding.
+  // Their long conditional form is a control-flow expansion, not the 386
+  // near-Jcc instruction selected by the generic X86 MC relaxer. CodeGen's
+  // IA-16 branch-relaxation pass performs that expansion; the assembler
+  // diagnoses an out-of-range source-level Jcc instead of emitting a 386
+  // opcode.
+  if (STI.getTargetTriple().getArch() == Triple::ia16 &&
+      MCII->get(Opcode).isConditionalBranch())
+    RelaxableBranch = false;
+  return RelaxableBranch ||
          (X86::getOpcodeForLongImmediateForm(Opcode) != Opcode &&
           Operands[Operands.size() - 1 - SkipOperands].isExpr());
 }

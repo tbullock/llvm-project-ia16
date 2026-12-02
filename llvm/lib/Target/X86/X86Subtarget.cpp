@@ -43,10 +43,6 @@ using namespace llvm;
 
 #define DEBUG_TYPE "subtarget"
 
-#define GET_SUBTARGETINFO_TARGET_DESC
-#define GET_SUBTARGETINFO_CTOR
-#include "X86GenSubtargetInfo.inc"
-
 #define OPTIONS_STRUCT_DEFS
 #include "X86Options.inc"
 

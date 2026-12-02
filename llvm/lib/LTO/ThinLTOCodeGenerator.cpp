@@ -12,6 +12,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "llvm/LTO/legacy/ThinLTOCodeGenerator.h"
+#include "llvm/IR/IA16ABI.h"
 #include "llvm/Passes/RunCodeGen.h"
 #include "llvm/Support/CodeGen.h"
 #include "llvm/Support/CommandLine.h"
@@ -27,6 +28,7 @@
 #include "llvm/Bitcode/BitcodeWriterPass.h"
 #include "llvm/CodeGen/CommandFlags.h"
 #include "llvm/Config/llvm-config.h"
+#include "llvm/IR/Constants.h"
 #include "llvm/IR/DebugInfo.h"
 #include "llvm/IR/DiagnosticPrinter.h"
 #include "llvm/IR/LLVMContext.h"
@@ -571,9 +573,20 @@ void ThinLTOCodeGenerator::addModule(StringRef Identifier, StringRef Data) {
   MemoryBufferRef Buffer(Data, Identifier);
 
   auto InputOrError = lto::InputFile::create(Buffer);
-  if (!InputOrError)
+  if (!InputOrError) {
+    // The legacy API returns void. Use its standard non-crashing error exit
+    // for rejected IA-16 admission, retaining other targets' existing path.
+    auto TripleOrError = getBitcodeTargetTriple(Buffer);
+    if (TripleOrError && Triple(*TripleOrError).getArch() == Triple::ia16) {
+      ExitOnError("ThinLTO cannot create input file: ")(
+          InputOrError.takeError());
+      return;
+    }
+    if (!TripleOrError)
+      consumeError(TripleOrError.takeError());
     report_fatal_error(Twine("ThinLTO cannot create input file: ") +
                        toString(InputOrError.takeError()));
+  }
 
   auto TripleStr = (*InputOrError)->getTargetTriple();
   Triple TheTriple(TripleStr);
@@ -621,6 +634,78 @@ std::unique_ptr<TargetMachine> TargetMachineBuilder::create() const {
   assert(TM && "Cannot create target machine");
 
   return TM;
+}
+
+// The old ThinLTO builder has no per-module ABI argument. Fail before target
+// construction for far-default IA16 inputs until that API is redesigned.
+static std::unique_ptr<TargetMachine>
+createLegacyThinTargetMachine(const TargetMachineBuilder &Builder, Module &M) {
+  if (StringRef E = validateIA16ProtectedHugeIR(M); !E.empty())
+    report_fatal_error(E);
+  TargetMachineBuilder PerModule = Builder;
+  if (M.getTargetTriple().getArch() == Triple::ia16) {
+    StringRef ABI = M.getTargetABIFromMD();
+    const auto *Legacy =
+        dyn_cast_or_null<MDString>(M.getModuleFlag("ia16-memory-model"));
+    StringRef OptionABI = Builder.Options.MCOptions.getABIName();
+    StringRef ResolvedABI = OptionABI.empty() ? ABI : OptionABI;
+    if (!ABI.empty() && !OptionABI.empty() && ABI != OptionABI)
+      report_fatal_error(
+          "IA-16 legacy ThinLTO target-abi option differs from module flag");
+    if (Legacy && !ResolvedABI.empty() &&
+        Legacy->getString() !=
+            (ResolvedABI == "huge-pm" ? "huge" : ResolvedABI))
+      report_fatal_error(
+          "legacy or conflicting IA-16 far-data ABI requires IR re-emission");
+    if (M.getDataLayout().getDefaultGlobalsAddressSpace() == 1 ||
+        ABI == "huge-pm" || ABI == "compact" || ABI == "large" ||
+        OptionABI == "compact" || OptionABI == "large" ||
+        (Legacy &&
+         (Legacy->getString() == "compact" || Legacy->getString() == "large")))
+      report_fatal_error(
+          "legacy ThinLTO IA-16 far-data input is unsupported; use llvm-lto2");
+    // Near-data legacy models remain supported. Their program address space
+    // now depends on the recorded code model even without target-abi metadata.
+    if (ResolvedABI.empty() && Legacy)
+      ResolvedABI = Legacy->getString();
+    PerModule.Options.MCOptions.ABIName = ResolvedABI.str();
+    if (M.getDataLayout().getStringRepresentation() !=
+        M.getTargetTriple().computeDataLayout(ResolvedABI))
+      report_fatal_error("IA-16 legacy ThinLTO input data layout does not "
+                         "match its memory-model ABI");
+    if (auto CM = M.getCodeModel(); CM && !ResolvedABI.empty()) {
+      CodeModel::Model Required = ResolvedABI == "tiny"     ? CodeModel::Tiny
+                                  : ResolvedABI == "medium" ? CodeModel::Medium
+                                  : ResolvedABI == "huge"   ? CodeModel::Large
+                                                            : CodeModel::Small;
+      if (*CM != Required)
+        report_fatal_error(
+            "IA-16 legacy ThinLTO code model differs from memory-model ABI");
+    }
+    const auto *Version = mdconst::dyn_extract_or_null<ConstantInt>(
+        M.getModuleFlag("ia16-abi-version"));
+    if (!Version || Version->getBitWidth() != 32 ||
+        Version->getZExtValue() !=
+            (M.getTargetABIFromMD() == "huge-pm" ? 0x000600 : 0x000500))
+      ExitOnError("ThinLTO: ")(createStringError(
+          inconvertibleErrorCode(),
+          "IA-16 bitcode requires ia16-abi-version 0.5; re-emit IR"));
+    // Preserve legacy near Code Model metadata even without an ABI flag.
+    // Keep the exported builder API unchanged; this private module-aware path
+    // supplies the enum to immutable IA16 construction directly.
+    std::string Error;
+    const Target *T = TargetRegistry::lookupTarget(Builder.TheTriple, Error);
+    if (!T)
+      report_fatal_error(Twine("Cannot create legacy ThinLTO target: ") +
+                         Error);
+    SubtargetFeatures Features(Builder.MAttr);
+    Features.getDefaultSubtargetFeatures(Builder.TheTriple);
+    return std::unique_ptr<TargetMachine>(T->createTargetMachine(
+        Builder.TheTriple, Builder.MCpu, Features.getString(),
+        PerModule.Options, Builder.RelocModel, M.getCodeModel(),
+        Builder.CGOptLevel));
+  }
+  return PerModule.create();
 }
 
 /**
@@ -939,8 +1024,9 @@ void ThinLTOCodeGenerator::optimize(Module &TheModule) {
   initTMBuilder(LibraryOptions, TMBuilder, TheModule.getTargetTriple());
 
   // Optimize now
-  optimizeModule(TheModule, *TMBuilder.create(), OptLevel, Freestanding,
-                 DebugPassManager, nullptr);
+  optimizeModule(TheModule,
+                 *createLegacyThinTargetMachine(TMBuilder, TheModule), OptLevel,
+                 Freestanding, DebugPassManager, nullptr);
 }
 
 /// Write out the generated object file, either from CacheEntryPath or from
@@ -1017,7 +1103,8 @@ void ThinLTOCodeGenerator::run() {
                                              /*IsImporting*/ false);
 
         // CodeGen
-        auto OutputBuffer = codegenModule(*TheModule, *TMBuilder.create());
+        auto OutputBuffer = codegenModule(
+            *TheModule, *createLegacyThinTargetMachine(TMBuilder, *TheModule));
         if (SavedObjectsDirectoryPath.empty())
           ProducedBinaries[count] = std::move(OutputBuffer);
         else
@@ -1207,7 +1294,8 @@ void ThinLTOCodeGenerator::run() {
         auto &ImportList = ImportLists[ModuleIdentifier];
         // Run the main process now, and generates a binary
         auto OutputBuffer = ProcessThinLTOModule(
-            *TheModule, *Index, ModuleMap, *TMBuilder.create(), ImportList,
+            *TheModule, *Index, ModuleMap,
+            *createLegacyThinTargetMachine(TMBuilder, *TheModule), ImportList,
             ExportList, GUIDPreservedSymbols,
             ModuleToDefinedGVSummaries[ModuleIdentifier], CacheOptions,
             DisableCodeGen, SaveTempsDir, Freestanding, OptLevel, count,

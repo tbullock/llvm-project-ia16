@@ -941,11 +941,14 @@ void DwarfUnit::constructTypeDIE(DIE &Buffer, const DIDerivedType *DTy) {
               AlignInBytes);
   }
 
-  // Add size if non-zero (derived types might be zero-sized.)
-  if (Size && Tag != dwarf::DW_TAG_pointer_type
-           && Tag != dwarf::DW_TAG_ptr_to_member_type
-           && Tag != dwarf::DW_TAG_reference_type
-           && Tag != dwarf::DW_TAG_rvalue_reference_type)
+  // Pointer and reference sizes default to the CU address size. Emit an
+  // explicit size when the source representation differs (for example, near
+  // pointers in a segmented address domain).
+  bool IsPointerOrReference = Tag == dwarf::DW_TAG_pointer_type ||
+                              Tag == dwarf::DW_TAG_reference_type ||
+                              Tag == dwarf::DW_TAG_rvalue_reference_type;
+  if (Size && Tag != dwarf::DW_TAG_ptr_to_member_type &&
+      (!IsPointerOrReference || Size != Asm->MAI.getCodePointerSize()))
     addUInt(Buffer, dwarf::DW_AT_byte_size, std::nullopt, Size);
 
   if (Tag == dwarf::DW_TAG_ptr_to_member_type)

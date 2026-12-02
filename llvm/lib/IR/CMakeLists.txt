@@ -47,6 +47,7 @@ add_llvm_component_library(LLVMCore
   IROptions.cpp
   IRPrintingPasses.cpp
   SSAContext.cpp
+  IA16ABI.cpp
   InlineAsm.cpp
   Instruction.cpp
   Instructions.cpp

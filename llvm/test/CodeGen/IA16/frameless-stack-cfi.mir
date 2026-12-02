@@ -1,0 +1,26 @@
+# REQUIRES: ia16-registered-target
+# RUN: llc -mtriple=ia16 -run-pass=prolog-epilog -verify-machineinstrs -o - %s | FileCheck %s
+
+# A leaf with no frame objects still cannot retain the initial SP rule across
+# an explicit temporary push. This directly exercises SP-change rejection.
+--- |
+  define void @temporary_push() uwtable { ret void }
+...
+---
+name: temporary_push
+tracksRegLiveness: true
+frameInfo:
+  framePointerPolicy: none
+body: |
+  ; CHECK-LABEL: name: temporary_push
+  ; CHECK: CFI_INSTRUCTION undefined $ip
+  ; CHECK-NOT: IA16_PUSH16r $bp
+  ; CHECK: IA16_PUSH16r $ax
+  ; CHECK: $ax = IA16_POP16r
+  ; CHECK: RET16
+  bb.0:
+    liveins: $ax
+    IA16_PUSH16r $ax, implicit-def $sp, implicit $sp
+    $ax = IA16_POP16r implicit-def $sp, implicit $sp
+    RET16
+...

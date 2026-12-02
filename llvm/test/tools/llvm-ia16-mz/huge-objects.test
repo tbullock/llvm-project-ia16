@@ -1,0 +1,32 @@
+# RUN: split-file %S/mz.test %t
+# RUN: split-file %s %t/helpers
+# RUN: %python %t/helpers/notes.py %t
+# RUN: yaml2obj %t/huge.yaml -o %t/huge.elf
+# RUN: llvm-ia16-mz --format=mz --ss=4097 --sp=2 -o %t/huge.exe %t/huge.elf
+# RUN: yaml2obj %t/wrong-name.yaml -o %t/wrong-name.elf
+# RUN: not llvm-ia16-mz --format=mz --ss=4097 --sp=2 -o /dev/null %t/wrong-name.elf 2>&1 | FileCheck %s --check-prefix=ORDINARY
+# RUN: yaml2obj %t/outside.yaml -o %t/outside.elf
+# RUN: not llvm-ia16-mz --format=mz -o /dev/null %t/outside.elf 2>&1 | FileCheck %s --check-prefix=OUTSIDE
+# RUN: yaml2obj %t/truncated.yaml -o %t/truncated.elf
+# RUN: not llvm-ia16-mz --format=mz -o /dev/null %t/truncated.elf 2>&1 | FileCheck %s --check-prefix=TRUNCATED
+# ORDINARY: non-huge objects may not exceed 65535 bytes
+# OUTSIDE: IA-16 huge object 'boundary' exceeds the real-mode address space
+# TRUNCATED: truncated IA-16 ABI note payload
+
+#--- notes.py
+from pathlib import Path
+import struct
+import sys
+root = Path(sys.argv[1])
+base = (root / 'object-over.yaml').read_text()
+for case, name in [('huge', 'boundary'), ('wrong-name', 'other'),
+                   ('outside', 'boundary'), ('truncated', 'boundary')]:
+    desc = ('IA16-HUGE:' + name).encode() + b'\0'
+    note = struct.pack('<III', 5, len(desc) + (1000 if case == 'truncated' else 0), 4)
+    note += b'IA16\0\0\0\0' + desc + b'\0' * (-len(desc) % 4)
+    section = ('  - Name: .note.ia16.abi\n    Type: SHT_NOTE\n'
+               '    AddressAlign: 4\n    Content: ' + note.hex() + '\n')
+    text = base.replace('Symbols:\n', section + 'Symbols:\n')
+    if case == 'outside':
+        text = text.replace('    Value: 16\n', '    Value: 1048570\n')
+    (root / (case + '.yaml')).write_text(text)

@@ -1,5 +1,5 @@
 ; RUN: opt < %s -passes='mem2reg' -S | FileCheck %s
-target datalayout = "e-p:64:64"
+target datalayout = "e-p:64:64-p1:16:16-p2:32:32"
 
 ; An intrinsic without any expressions should always be converted.
 define i64 @foo0(i64 %arg) {
@@ -35,6 +35,44 @@ define i32 @foo2(ptr %arg) {
   ; CHECK-NEXT:     #dbg_value(ptr poison, {{.*}}, !DIExpression(DW_OP_deref, DW_OP_plus_uconst, 2),
   %val = load i32, ptr %arg
   ret i32 %val
+}
+
+; Sized saved-pointer loads become locations at the promoted pointer. The
+; stored address space, rather than the source variable size, determines width.
+define void @near_saved(ptr addrspace(1) %arg) {
+; CHECK-LABEL: @near_saved(
+; CHECK-NEXT: #dbg_value(ptr addrspace(1) %arg, {{.*}}, !DIExpression(DW_OP_deref),
+  %slot = alloca ptr addrspace(1)
+  store ptr addrspace(1) %arg, ptr %slot
+  call void @llvm.dbg.declare(metadata ptr %slot, metadata !25, metadata !DIExpression(DW_OP_deref_size, 2)), !dbg !40
+  ret void
+}
+
+define void @far_saved(ptr addrspace(2) %arg) {
+; CHECK-LABEL: @far_saved(
+; CHECK-NEXT: #dbg_value(ptr addrspace(2) %arg, {{.*}}, !DIExpression(DW_OP_deref),
+  %slot = alloca ptr addrspace(2)
+  store ptr addrspace(2) %arg, ptr %slot
+  call void @llvm.dbg.declare(metadata ptr %slot, metadata !25, metadata !DIExpression(DW_OP_deref_size, 4)), !dbg !40
+  ret void
+}
+
+define void @wrong_saved(ptr addrspace(1) %arg) {
+; CHECK-LABEL: @wrong_saved(
+; CHECK-NEXT: #dbg_value(ptr addrspace(1) poison, {{.*}}, !DIExpression(DW_OP_deref_size, 4),
+  %slot = alloca ptr addrspace(1)
+  store ptr addrspace(1) %arg, ptr %slot
+  call void @llvm.dbg.declare(metadata ptr %slot, metadata !25, metadata !DIExpression(DW_OP_deref_size, 4)), !dbg !40
+  ret void
+}
+
+define void @complex_saved(ptr addrspace(1) %arg) {
+; CHECK-LABEL: @complex_saved(
+; CHECK-NEXT: #dbg_value(ptr addrspace(1) poison, {{.*}}, !DIExpression(DW_OP_deref_size, 2, DW_OP_plus_uconst, 2),
+  %slot = alloca ptr addrspace(1)
+  store ptr addrspace(1) %arg, ptr %slot
+  call void @llvm.dbg.declare(metadata ptr %slot, metadata !25, metadata !DIExpression(DW_OP_deref_size, 2, DW_OP_plus_uconst, 2)), !dbg !40
+  ret void
 }
 
 declare void @llvm.dbg.declare(metadata, metadata, metadata)

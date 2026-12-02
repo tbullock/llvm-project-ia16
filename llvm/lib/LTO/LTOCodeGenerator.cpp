@@ -26,6 +26,7 @@
 #include "llvm/IR/DerivedTypes.h"
 #include "llvm/IR/DiagnosticInfo.h"
 #include "llvm/IR/DiagnosticPrinter.h"
+#include "llvm/IR/IA16ABI.h"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/LLVMRemarkStreamer.h"
 #include "llvm/IR/LegacyPassManager.h"
@@ -410,9 +411,40 @@ std::unique_ptr<TargetMachine> LTOCodeGenerator::createTargetMachine() {
   assert(MArch && "MArch is not set!");
   TargetOptions Options = Config.Options;
   Options.MCOptions.LibraryOptions = Config.LibraryOptions;
-  return std::unique_ptr<TargetMachine>(MArch->createTargetMachine(
-      MergedModule->getTargetTriple(), Config.CPU, FeatureStr, Options,
-      Config.RelocModel, std::nullopt, Config.CGOptLevel));
+  std::optional<CodeModel::Model> CM;
+  const Triple &TT = MergedModule->getTargetTriple();
+  if (StringRef E = validateIA16ProtectedHugeIR(*MergedModule); !E.empty())
+    report_fatal_error(E);
+  if (TT.getArch() == Triple::ia16) {
+    StringRef ModuleABI = MergedModule->getTargetABIFromMD();
+    StringRef ResolvedABI = Options.MCOptions.ABIName.empty()
+                                ? ModuleABI
+                                : StringRef(Options.MCOptions.ABIName);
+    const auto *LegacyModel = dyn_cast_or_null<MDString>(
+        MergedModule->getModuleFlag("ia16-memory-model"));
+    if (LegacyModel &&
+        ((!ResolvedABI.empty() &&
+          LegacyModel->getString() !=
+              (ResolvedABI == "huge-pm" ? "huge" : ResolvedABI)) ||
+         (ModuleABI.empty() && (LegacyModel->getString() == "compact" ||
+                                LegacyModel->getString() == "large"))))
+      report_fatal_error(
+          "legacy or conflicting IA-16 far-data ABI requires IR re-emission");
+    if (!ModuleABI.empty() && !Options.MCOptions.ABIName.empty() &&
+        ModuleABI != Options.MCOptions.ABIName)
+      report_fatal_error(
+          "IA-16 legacy LTO target-abi option differs from module flag");
+    if (Options.MCOptions.ABIName.empty())
+      Options.MCOptions.ABIName = ModuleABI.str();
+    if (MergedModule->getDataLayout().getStringRepresentation() !=
+        TT.computeDataLayout(Options.MCOptions.ABIName))
+      report_fatal_error("IA-16 legacy LTO input data layout does not match "
+                         "its memory-model ABI");
+    CM = MergedModule->getCodeModel();
+  }
+  return std::unique_ptr<TargetMachine>(
+      MArch->createTargetMachine(TT, Config.CPU, FeatureStr, Options,
+                                 Config.RelocModel, CM, Config.CGOptLevel));
 }
 
 // If a linkonce global is present in the MustPreserveSymbols, we need to make

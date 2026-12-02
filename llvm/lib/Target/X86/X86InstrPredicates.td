@@ -210,6 +210,7 @@ def IsX32Mode  : Predicate<"Subtarget->getTargetTriple().isX32()">,
                             AssemblerPredicate<(all_of IsX32), "x32 ABI">;
 def NotX32Mode  : Predicate<"!Subtarget->getTargetTriple().isX32()">,
                             AssemblerPredicate<(none_of IsX32), "not x32 ABI">;
+def IsIA16Target : Predicate<"Subtarget->getTargetTriple().getArch() == Triple::ia16">;
 
 def IsLP64  : Predicate<"Subtarget->isTarget64BitLP64()">;
 def NotLP64 : Predicate<"!Subtarget->isTarget64BitLP64()">;
@@ -273,5 +274,13 @@ def NotUseIndirectThunkCalls : Predicate<"!Subtarget->useIndirectThunkCalls()">;
 //===----------------------------------------------------------------------===//
 
 defvar X86_32 = DefaultMode;
+// The shared generated subtarget is also the base of IA16Subtarget. Select its
+// mode before the ordinary X86 predicates cast this to X86Subtarget.
+def : HwModePredicateProlog<[{
+  if (getTargetTriple().getArch() == Triple::ia16)
+    return static_cast<unsigned>(X86HwModeBits::X86_IA16);
+  const auto *Subtarget = static_cast<const X86Subtarget *>(this);
+}]>;
+def X86_IA16 : HwMode<[IsIA16Target]>;
 def X86_64 : HwMode<[In64BitMode, NotX32Mode]>;
 def X86_64_X32 : HwMode<[IsX32Mode]>;

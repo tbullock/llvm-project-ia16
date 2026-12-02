@@ -1,37 +1,8 @@
 add_llvm_component_group(X86 HAS_JIT)
+include_directories(${LLVM_MAIN_SRC_DIR}/lib/Target/X86
+                    ${LLVM_BINARY_DIR}/lib/Target/X86/Shared)
+list(APPEND LLVM_COMMON_DEPENDS X86CommonTableGen)
 
-set(LLVM_TARGET_DEFINITIONS X86.td)
-
-llvm_tablegen(X86GenAsmMatcher.inc -gen-asm-matcher)
-llvm_tablegen(X86GenAsmWriter.inc -gen-asm-writer)
-llvm_tablegen(X86GenAsmWriter1.inc -gen-asm-writer -asmwriternum=1)
-llvm_tablegen(X86GenCallingConv.inc -gen-callingconv)
-llvm_tablegen(X86GenDAGISel.inc -gen-dag-isel)
-llvm_tablegen(X86GenDisassemblerTables.inc -gen-disassembler)
-llvm_tablegen(X86GenInstrMapping.inc -gen-x86-instr-mapping)
-llvm_tablegen(X86GenExegesis.inc -gen-exegesis)
-llvm_tablegen(X86GenFastISel.inc -gen-fast-isel)
-llvm_tablegen(X86GenGlobalISel.inc -gen-global-isel)
-llvm_tablegen(X86GenInstrInfo.inc -gen-instr-info
-                                  -instr-info-expand-mi-operand-info=0)
-llvm_tablegen(X86GenMnemonicTables.inc -gen-x86-mnemonic-tables -asmwriternum=1)
-llvm_tablegen(X86GenRegisterBank.inc -gen-register-bank)
-llvm_tablegen(X86GenRegisterInfo.inc -gen-register-info)
-llvm_tablegen(X86GenSDNodeInfo.inc -gen-sd-node-info)
-llvm_tablegen(X86GenSubtargetInfo.inc -gen-subtarget)
-llvm_tablegen(X86GenFoldTables.inc -gen-x86-fold-tables -asmwriternum=1)
-llvm_tablegen(X86GenPreLegalizeGICombiner.inc -gen-global-isel-combiner
-              -combiners="X86PreLegalizerCombiner")
-llvm_tablegen(X86GenPostLegalizeGICombiner.inc -gen-global-isel-combiner
-              -combiners="X86PostLegalizerCombiner")
-
-set(LLVM_TARGET_DEFINITIONS X86Options.td)
-llvm_tablegen(X86Options.inc -gen-opt-parser-defs)
-
-set(LLVM_TARGET_DEFINITIONS MCTargetDesc/X86MCOptions.td)
-llvm_tablegen(X86MCOptions.inc -gen-opt-parser-defs)
-
-add_public_tablegen_target(X86CommonTableGen)
 
 set(sources
   X86ArgumentStackSlotRebase.cpp
@@ -128,6 +99,7 @@ add_llvm_target(X86CodeGen ${sources}
   Target
   TargetParser
   TransformUtils
+  X86CodeGenCommon
   X86Desc
   X86Info
 

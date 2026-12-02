@@ -1,6 +1,6 @@
 include_directories(
   ${PROJECT_SOURCE_DIR}/lib/Target/X86
-  ${PROJECT_BINARY_DIR}/lib/Target/X86
+  ${PROJECT_BINARY_DIR}/lib/Target/X86/Shared
   )
 
 set(LLVM_LINK_COMPONENTS
@@ -25,6 +25,7 @@ set(LLVM_LINK_COMPONENTS
 add_llvm_unittest(X86Tests
   InlineAsmOperandCommentTest.cpp
   MachineSizeOptsTest.cpp
+  X86SharedTest.cpp
   TernlogTest.cpp
   X86SelectionDAGTest.cpp
   )

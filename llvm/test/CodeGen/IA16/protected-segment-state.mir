@@ -1,0 +1,67 @@
+# REQUIRES: ia16-registered-target
+# RUN: llc -mtriple=ia16-pc-none-elf -mcpu=i80286 -O2 -run-pass=postrapseudos -verify-machineinstrs %s -o - | FileCheck %s
+--- |
+  define void @store_load() { ret void }
+  define void @load_store_load() { ret void }
+  define void @load_load_store() { ret void }
+  !llvm.module.flags = !{!0}
+  !0 = !{i32 1, !"ia16-protected-mode", i32 1}
+...
+---
+name: store_load
+tracksRegLiveness: true
+body: |
+  ; CHECK-LABEL: name: store_load
+  ; CHECK: PUSHES16
+  ; CHECK: MOV16mr
+  ; CHECK-NEXT: POPES16
+  ; CHECK-NEXT: PUSHES16
+  ; CHECK-NEXT: $es = MOV16sr $cx
+  ; CHECK-NEXT: $ax = MOV16rm
+  ; CHECK-NEXT: POPES16
+  bb.0:
+    liveins: $bx, $cx, $ax, $es, $sp
+    IA16_FARSTORE16 $bx, $cx, $ax, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (store (s16), addrspace 1)
+    $ax = IA16_FARLOAD16 $bx, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    RET16 implicit $ax
+...
+---
+name: load_store_load
+tracksRegLiveness: true
+body: |
+  ; CHECK-LABEL: name: load_store_load
+  ; CHECK: PUSHES16
+  ; CHECK: $ax = MOV16rm
+  ; CHECK-NEXT: MOV16mr
+  ; CHECK-NEXT: POPES16
+  ; CHECK-NEXT: PUSHES16
+  ; CHECK-NEXT: $es = MOV16sr $cx
+  ; CHECK-NEXT: $dx = MOV16rm
+  ; CHECK-NEXT: POPES16
+  bb.0:
+    liveins: $bx, $cx, $es, $sp
+    $ax = IA16_FARLOAD16 $bx, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    IA16_FARSTORE16 $bx, $cx, killed $ax, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (store (s16), addrspace 1)
+    $dx = IA16_FARLOAD16 $bx, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    RET16 implicit $dx
+...
+---
+name: load_load_store
+tracksRegLiveness: true
+body: |
+  ; CHECK-LABEL: name: load_load_store
+  ; CHECK: PUSHES16
+  ; CHECK-NEXT: $es = MOV16sr $cx
+  ; CHECK-NEXT: $ax = MOV16rm
+  ; CHECK-NEXT: $dx = MOV16rm
+  ; CHECK-NEXT: MOV16mr
+  ; CHECK-NEXT: POPES16
+  ; CHECK-NOT: PUSHES16
+  ; CHECK: RET16
+  bb.0:
+    liveins: $bx, $cx, $es, $sp
+    $ax = IA16_FARLOAD16 $bx, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    $dx = IA16_FARLOAD16 $bx, $cx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (load (s16), addrspace 1)
+    IA16_FARSTORE16 killed $bx, killed $cx, killed $dx, implicit-def $es, implicit-def $sp, implicit $es, implicit $sp :: (store (s16), addrspace 1)
+    RET16 implicit $ax
+...

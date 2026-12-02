@@ -321,6 +321,80 @@ let Defs = [EFLAGS], isReMaterializable = 1, isAsCheapAsAMove = 1,
 def MOV32r0  : I<0, Pseudo, (outs GR32:$dst), (ins), "",
                  [(set GR32:$dst, 0)]>, Sched<[WriteZero]>;
 
+// The 8086 has no MOVZX. IA-16 expands this after register allocation to an
+// XOR of the destination word followed by a move into its low byte. Keeping
+// the destination in AX/BX/CX/DX guarantees that the low-byte subregister
+// exists; early-clobber keeps the byte source live across the XOR.
+//
+// IA-16 also uses target-specific call-frame markers. The i386 markers name
+// ESP and SSP, neither of which is an allocatable IA-16 resource. These
+// markers carry scheduling dependencies. Argument pushes perform the setup;
+// frame lowering erases the setup marker and expands the destroy marker into
+// the 16-bit cdecl SP adjustment.
+let isCodeGenOnly = 1, Defs = [SP], Uses = [SP], SchedRW = [WriteALU] in {
+def IA16_ADJCALLSTACKDOWN : I<0, Pseudo, (outs),
+                                 (ins i16imm:$amt1, i16imm:$amt2),
+                                 "#IA16_ADJCALLSTACKDOWN", []>;
+def IA16_ADJCALLSTACKUP   : I<0, Pseudo, (outs),
+                                 (ins i16imm:$amt1, i16imm:$amt2),
+                                 "#IA16_ADJCALLSTACKUP", []>;
+}
+
+// Read the byte before clearing the high lane when it aliases the result.
+let Defs = [EFLAGS], isCodeGenOnly = 1, isPseudo = 1, hasSideEffects = 0 in
+def IA16_ZEXT8_16 : I<0, Pseudo, (outs IA16_GR16_ABCD:$dst),
+                       (ins IA16_GR8:$src), "", []>, Sched<[WriteALU]>;
+
+// Only AX/BX/CX/DX have byte-addressable low lanes on 8086. Keep this
+// operand constraint until post-RA expansion rather than exposing a generic
+// subregister COPY whose superregister can be allocated to SI/DI.
+let isCodeGenOnly = 1, isPseudo = 1, hasSideEffects = 0 in
+def IA16_TRUNC16_8 : I<0, Pseudo, (outs IA16_GR8:$dst),
+                        (ins IA16_GR16_ABCD:$src), "", []>, Sched<[WriteALU]>;
+
+// Byte swapping a word is available on every IA-16 CPU as XCHG between the
+// high and low byte of AX/BX/CX/DX. Constrain the value to one of those words
+// and expand after register allocation, when both byte subregisters are known.
+let isCodeGenOnly = 1, isPseudo = 1, hasSideEffects = 0,
+    Constraints = "$src = $dst" in
+def IA16_BSWAP16 : I<0, Pseudo, (outs IA16_GR16_ABCD:$dst),
+                      (ins IA16_GR16_ABCD:$src), "", []>, Sched<[WriteALU]>;
+
+// Default expansion is PUSH ES; MOV ES, segment; access; POP ES.
+// IA16 may share the save/setup across a proven safe local access group.
+// No general register is a scratch.
+let isCodeGenOnly = 1, isPseudo = 1, hasSideEffects = 0,
+    Uses = [ES, SP], Defs = [ES, SP] in {
+  let mayLoad = 1, SchedRW = [WriteLoad] in {
+    def IA16_FARLOAD8 : PseudoI<(outs IA16_GR8:$dst),
+        (ins IA16_ADDR16:$offset, IA16_GR16:$segment), []>;
+    def IA16_FARLOAD16 : PseudoI<(outs IA16_GR16:$dst),
+        (ins IA16_ADDR16:$offset, IA16_GR16:$segment), []>;
+  }
+  let mayStore = 1, SchedRW = [WriteStore] in {
+    def IA16_FARSTORE8 : PseudoI<(outs),
+        (ins IA16_ADDR16:$offset, IA16_GR16:$segment, IA16_GR8:$value), []>;
+    def IA16_FARSTORE16 : PseudoI<(outs),
+        (ins IA16_ADDR16:$offset, IA16_GR16:$segment, IA16_GR16:$value), []>;
+  }
+}
+
+// The 8086 has no SETcc. Expand a comparison whose boolean value escapes into
+// a small control-flow diamond with 0/1 values and a PHI.
+let isCodeGenOnly = 1, isPseudo = 1, usesCustomInserter = 1,
+    hasSideEffects = 0 in
+def IA16_SETCC16 : I<0, Pseudo, (outs IA16_GR16:$dst),
+                     (ins IA16_GR16:$lhs, IA16_GR16:$rhs, i8imm:$cc),
+                     "", []>, Sched<[WriteALU]>;
+
+let isCodeGenOnly = 1, isPseudo = 1, usesCustomInserter = 1,
+    hasSideEffects = 0 in
+def IA16_SELECTCC16 : I<0, Pseudo, (outs IA16_GR16:$dst),
+                        (ins IA16_GR16:$lhs, IA16_GR16:$rhs,
+                             IA16_GR16:$true_value,
+                             IA16_GR16:$false_value, i8imm:$cc),
+                        "", []>, Sched<[WriteALU]>;
+
 // Other widths can also make use of the 32-bit xor, which may have a smaller
 // encoding and avoid partial register updates.
 let AddedComplexity = 10 in {
@@ -2378,4 +2452,19 @@ def : Pat<(cttz_zero_poison (loadi64 addr:$src)), (BSF64rm (i64 (IMPLICIT_DEF)),
 // register-register 16 bit bswap. This maps it to a ROL instruction.
 let Predicates = [HasMOVBE] in {
  def : Pat<(bswap GR16:$src), (ROL16ri GR16:$src, (i8 8))>;
+}
+
+// IA-16 function addresses retain the code-segment base until MC emission.
+let isCodeGenOnly = 1, hasSideEffects = 0, SchedRW = [WriteMove] in {
+  def IA16_CODE_OFFSET : PseudoI<(outs IA16_GR16:$dst),
+                                 (ins i16imm:$symbol), []>;
+  def IA16_FAR_CODE_OFFSET : PseudoI<(outs IA16_GR16:$dst),
+                                     (ins i16imm:$symbol), []>;
+  def IA16_CODE_SEGMENT : PseudoI<(outs IA16_GR16:$dst),
+                                  (ins i16imm:$symbol), []>;
+  def IA16_DATA_OFFSET : PseudoI<(outs IA16_GR16:$dst),
+                                 (ins i16imm:$symbol), []>;
+  def IA16_DATA_SEGMENT : PseudoI<(outs IA16_GR16:$dst),
+                                  (ins i16imm:$symbol), []>;
+  def IA16_DATA_SELECTOR : PseudoI<(outs IA16_GR16:$dst), (ins), []>;
 }

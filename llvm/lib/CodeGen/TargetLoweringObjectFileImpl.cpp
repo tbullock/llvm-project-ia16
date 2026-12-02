@@ -651,13 +651,14 @@ static StringRef getSectionPrefixForGlobal(SectionKind Kind, bool IsLarge) {
   llvm_unreachable("Unknown section kind");
 }
 
-static SmallString<128>
-getELFSectionNameForGlobal(const GlobalObject *GO, SectionKind Kind,
-                           Mangler &Mang, const TargetMachine &TM,
-                           bool UniqueSectionName,
-                           const MachineJumpTableEntry *JTE) {
+static SmallString<128> getELFSectionNameForGlobal(
+    const GlobalObject *GO, SectionKind Kind, Mangler &Mang,
+    const TargetMachine &TM, bool UniqueSectionName,
+    const MachineJumpTableEntry *JTE, StringRef StoragePrefix = {}) {
   SmallString<128> Name =
-      getSectionPrefixForGlobal(Kind, TM.isLargeGlobalValue(GO));
+      StoragePrefix.empty()
+          ? getSectionPrefixForGlobal(Kind, TM.isLargeGlobalValue(GO))
+          : StoragePrefix;
   unsigned EntrySize = getEntrySizeForKind(Kind);
   if (Kind.isMergeableCString()) {
     // We also need alignment here.
@@ -918,7 +919,7 @@ static MCSectionELF *selectELFSectionForGlobal(
     MCContext &Ctx, const GlobalObject *GO, SectionKind Kind, Mangler &Mang,
     const TargetMachine &TM, bool EmitUniqueSection, unsigned Flags,
     unsigned *NextUniqueID, const MCSymbolELF *AssociatedSymbol,
-    const MachineJumpTableEntry *MJTE = nullptr) {
+    const MachineJumpTableEntry *MJTE = nullptr, StringRef SectionPrefix = {}) {
   bool UniqueSectionName = false;
   unsigned UniqueID = MCSection::NonUniqueID;
   if (EmitUniqueSection) {
@@ -929,8 +930,8 @@ static MCSectionELF *selectELFSectionForGlobal(
       (*NextUniqueID)++;
     }
   }
-  SmallString<128> Name =
-      getELFSectionNameForGlobal(GO, Kind, Mang, TM, UniqueSectionName, MJTE);
+  SmallString<128> Name = getELFSectionNameForGlobal(
+      GO, Kind, Mang, TM, UniqueSectionName, MJTE, SectionPrefix);
 
   auto [Group, IsComdat, ExtraFlags, Type, EntrySize] =
       getGlobalObjectInfo(GO, TM, Name, Kind);
@@ -946,7 +947,7 @@ static MCSectionELF *selectELFSectionForGlobal(
 static MCSection *selectELFSectionForGlobal(
     MCContext &Ctx, const GlobalObject *GO, SectionKind Kind, Mangler &Mang,
     const TargetMachine &TM, bool Retain, bool EmitUniqueSection,
-    unsigned Flags, unsigned *NextUniqueID) {
+    unsigned Flags, unsigned *NextUniqueID, StringRef SectionPrefix = {}) {
   const MCSymbolELF *LinkedToSym = getLinkedToSymbol(GO, TM);
   if (LinkedToSym) {
     EmitUniqueSection = true;
@@ -966,14 +967,20 @@ static MCSection *selectELFSectionForGlobal(
     EmitUniqueSection = true;
 
   MCSectionELF *Section = selectELFSectionForGlobal(
-      Ctx, GO, Kind, Mang, TM, EmitUniqueSection, Flags,
-      NextUniqueID, LinkedToSym);
+      Ctx, GO, Kind, Mang, TM, EmitUniqueSection, Flags, NextUniqueID,
+      LinkedToSym, /*MJTE=*/nullptr, SectionPrefix);
   assert(Section->getLinkedToSymbol() == LinkedToSym);
   return Section;
 }
 
 MCSection *TargetLoweringObjectFileELF::SelectSectionForGlobal(
     const GlobalObject *GO, SectionKind Kind, const TargetMachine &TM) const {
+  return selectSectionForGlobal(GO, Kind, TM, {});
+}
+
+MCSection *TargetLoweringObjectFileELF::selectSectionForGlobal(
+    const GlobalObject *GO, SectionKind Kind, const TargetMachine &TM,
+    StringRef SectionPrefix) const {
   unsigned Flags = getELFSectionFlags(Kind, GO->getParent()->getTargetTriple());
 
   // If we have -ffunction-section or -fdata-section then we should emit the
@@ -988,7 +995,7 @@ MCSection *TargetLoweringObjectFileELF::SelectSectionForGlobal(
   EmitUniqueSection |= GO->hasComdat();
   return selectELFSectionForGlobal(getContext(), GO, Kind, getMangler(), TM,
                                    Used.count(GO), EmitUniqueSection, Flags,
-                                   &NextUniqueID);
+                                   &NextUniqueID, SectionPrefix);
 }
 
 MCSection *TargetLoweringObjectFileELF::getUniqueSectionForFunction(

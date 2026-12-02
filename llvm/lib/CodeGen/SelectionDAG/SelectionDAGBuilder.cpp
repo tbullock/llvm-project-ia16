@@ -4875,6 +4875,68 @@ void SelectionDAGBuilder::visitAlloca(const AllocaInst &I) {
 
   SDValue AllocSize = getValue(I.getArraySize());
 
+  if (DAG.getTarget().getTargetTriple().getArch() == Triple::ia16) {
+    if (AllocSize.getValueType().getSizeInBits() > 64)
+      report_fatal_error(
+          "IA-16 dynamic allocation count exceeds 64-bit guard ABI");
+    if (TySize.isScalable())
+      report_fatal_error("IA-16 scalable stack allocation is unsupported");
+    Align StackAlign = DAG.getSubtarget().getFrameLowering()->getStackAlign();
+    uint64_t GuardAlignment =
+        std::max(I.getAlign().value(), StackAlign.value());
+    if (GuardAlignment > 65535)
+      report_fatal_error("IA-16 stack allocation alignment exceeds guard ABI");
+
+    // The check must see the original count and element extent, before the
+    // stack-pointer-sized conversion, multiplication or alignment rounding.
+    // This remains a strong runtime dependency; no success stub is provided.
+    TargetLowering::ArgListTy Args;
+    Args.emplace_back(DAG.getZExtOrTrunc(AllocSize, dl, MVT::i64),
+                      Type::getInt64Ty(*DAG.getContext()));
+    Args.emplace_back(DAG.getConstant(TySize.getFixedValue(), dl, MVT::i64),
+                      Type::getInt64Ty(*DAG.getContext()));
+    Args.emplace_back(DAG.getConstant(GuardAlignment, dl, MVT::i16),
+                      Type::getInt16Ty(*DAG.getContext()));
+    // The allocation must also leave space for this function's largest
+    // subsequent outgoing argument block, far return address and saved BP.
+    // Compiler-generated scalar helper calls fit within the runtime reserve.
+    uint64_t Headroom = 6;
+    for (const BasicBlock &BB : *I.getFunction()) {
+      for (const Instruction &Inst : BB) {
+        const auto *Call = dyn_cast<CallBase>(&Inst);
+        if (!Call || isa<IntrinsicInst>(Call))
+          continue;
+        uint64_t Bytes = 6;
+        for (unsigned ArgNo = 0; ArgNo != Call->arg_size(); ++ArgNo) {
+          Type *ArgTy = Call->getParamByValType(ArgNo);
+          if (!ArgTy)
+            ArgTy = Call->getArgOperand(ArgNo)->getType();
+          TypeSize Size = DL.getTypeAllocSize(ArgTy);
+          if (Size.isScalable() || Size.getFixedValue() > 65535)
+            report_fatal_error(
+                "IA-16 dynamic allocation call headroom exceeds 65535 bytes");
+          Bytes += alignTo(Size.getFixedValue(), uint64_t(2));
+        }
+        if (Bytes > 65535)
+          report_fatal_error(
+              "IA-16 dynamic allocation call headroom exceeds 65535 bytes");
+        Headroom = std::max(Headroom, Bytes);
+      }
+    }
+    Args.emplace_back(DAG.getConstant(Headroom, dl, MVT::i16),
+                      Type::getInt16Ty(*DAG.getContext()));
+    CodeModel::Model Model = DAG.getTarget().getCodeModel();
+    unsigned CodeAS =
+        Model == CodeModel::Medium || Model == CodeModel::Large ? 5 : 4;
+    TargetLowering::CallLoweringInfo CLI(DAG);
+    CLI.setDebugLoc(dl).setChain(getRoot()).setCallee(
+        CallingConv::C, Type::getVoidTy(*DAG.getContext()),
+        DAG.getExternalSymbol("__ia16_check_stack_extent",
+                              TLI.getPointerTy(DL, CodeAS)),
+        std::move(Args));
+    DAG.setRoot(TLI.LowerCallTo(CLI).second);
+  }
+
   EVT IntPtr = TLI.getPointerTy(DL, I.getAddressSpace());
   if (AllocSize.getValueType() != IntPtr)
     AllocSize = DAG.getZExtOrTrunc(AllocSize, dl, IntPtr);
@@ -10909,8 +10971,14 @@ determineConstraints(ConstraintDecisionInfo &Info,
 
   // AsmNodeOperands - The operands for the ISD::INLINEASM node.
   Info.AsmNodeOperands.push_back(SDValue()); // reserve space for input chain
-  Info.AsmNodeOperands.push_back(DAG.getTargetExternalSymbol(
-      IA->getAsmString().data(), TLI.getProgramPointerTy(DAG.getDataLayout())));
+  // This symbol holds assembly text, not an executable far address. IA-16
+  // splits i32 program pointers into words; use its legal data-pointer token
+  // here so type legalization never tries to split the text symbol itself.
+  MVT AsmSymbolVT = TM.getTargetTriple().getArch() == Triple::ia16
+                        ? TLI.getPointerTy(DAG.getDataLayout())
+                        : TLI.getProgramPointerTy(DAG.getDataLayout());
+  Info.AsmNodeOperands.push_back(
+      DAG.getTargetExternalSymbol(IA->getAsmString().data(), AsmSymbolVT));
 
   // If we have a !srcloc metadata node associated with it, we want to attach
   // this to the ultimately generated inline asm machineinstr.  To do this, we
@@ -11785,6 +11853,10 @@ TargetLowering::LowerCallTo(TargetLowering::CallLoweringInfo &CLI) const {
       }
       Align MemAlign;
       if (Args[i].IsByVal || Args[i].IsInAlloca || Args[i].IsPreallocated) {
+        if (CLI.DAG.getTarget().getTargetTriple().getArch() == Triple::ia16 &&
+            DL.getTypeAllocSize(Args[i].IndirectType).getKnownMinValue() >
+                65534)
+          report_fatal_error("IA-16 byval argument exceeds stack segment");
         unsigned FrameSize = DL.getTypeAllocSize(Args[i].IndirectType);
         Flags.setByValSize(FrameSize);
 
@@ -12320,6 +12392,9 @@ void SelectionDAGISel::LowerArguments(const Function &F, bool FastISel) {
           ArgMemTy = Arg.getPointeeInMemoryValueType();
 
         uint64_t MemSize = DL.getTypeAllocSize(ArgMemTy);
+        if (CurDAG->getTarget().getTargetTriple().getArch() == Triple::ia16 &&
+            !Flags.isByRef() && MemSize > 65534)
+          report_fatal_error("IA-16 byval argument exceeds stack segment");
 
         // For in-memory arguments, size and alignment should be passed from FE.
         // BE will guess if this info is not there but there are cases it cannot

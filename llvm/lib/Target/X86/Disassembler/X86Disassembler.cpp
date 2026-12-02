@@ -75,7 +75,7 @@
 
 #include "MCTargetDesc/X86BaseInfo.h"
 #include "MCTargetDesc/X86MCTargetDesc.h"
-#include "TargetInfo/X86TargetInfo.h"
+#include "Shared/X86Registration.h"
 #include "X86DisassemblerDecoder.h"
 #include "llvm-c/Visibility.h"
 #include "llvm/MC/MCContext.h"
@@ -2425,10 +2425,6 @@ static MCDisassembler *createX86Disassembler(const Target &T,
   return new X86GenericDisassembler(STI, Ctx, std::move(MII));
 }
 
-extern "C" LLVM_C_ABI void LLVMInitializeX86Disassembler() {
-  // Register the disassembler.
-  TargetRegistry::RegisterMCDisassembler(getTheX86_32Target(),
-                                         createX86Disassembler);
-  TargetRegistry::RegisterMCDisassembler(getTheX86_64Target(),
-                                         createX86Disassembler);
+void llvm::registerX86Disassembler(Target &T) {
+  TargetRegistry::RegisterMCDisassembler(T, createX86Disassembler);
 }

@@ -44,7 +44,8 @@ let Namespace = "X86" in {
 // Dwarf numbering is different for 32-bit and 64-bit, and there are
 // variations by target as well. Currently the first entry is for X86-64,
 // second - for EH on X86-32/Darwin and third is 'generic' one (X86-32/Linux
-// and debug information on X86-32/Darwin)
+// and debug information on X86-32/Darwin). The fourth entry is IA-16;
+// keep its 16-bit register mappings separate from the i386 mappings.
 
 // 8-bit registers
 // Low registers
@@ -184,18 +185,18 @@ def R31WH : X86Reg<"", -1>;
 
 // 16-bit registers
 let SubRegIndices = [sub_8bit, sub_8bit_hi], CoveredBySubRegs = 1 in {
-def AX : X86Reg<"ax", 0, [AL,AH]>;
-def DX : X86Reg<"dx", 2, [DL,DH]>;
-def CX : X86Reg<"cx", 1, [CL,CH]>;
-def BX : X86Reg<"bx", 3, [BL,BH]>;
+def AX : X86Reg<"ax", 0, [AL,AH]>, DwarfRegNum<[-2, -2, -2, 0]>;
+def DX : X86Reg<"dx", 2, [DL,DH]>, DwarfRegNum<[-2, -2, -2, 2]>;
+def CX : X86Reg<"cx", 1, [CL,CH]>, DwarfRegNum<[-2, -2, -2, 1]>;
+def BX : X86Reg<"bx", 3, [BL,BH]>, DwarfRegNum<[-2, -2, -2, 3]>;
 }
 let SubRegIndices = [sub_8bit, sub_8bit_hi_phony], CoveredBySubRegs = 1 in {
-def SI : X86Reg<"si", 6, [SIL,SIH]>;
-def DI : X86Reg<"di", 7, [DIL,DIH]>;
-def BP : X86Reg<"bp", 5, [BPL,BPH]>;
-def SP : X86Reg<"sp", 4, [SPL,SPH]>;
+def SI : X86Reg<"si", 6, [SIL,SIH]>, DwarfRegNum<[-2, -2, -2, 6]>;
+def DI : X86Reg<"di", 7, [DIL,DIH]>, DwarfRegNum<[-2, -2, -2, 7]>;
+def BP : X86Reg<"bp", 5, [BPL,BPH]>, DwarfRegNum<[-2, -2, -2, 5]>;
+def SP : X86Reg<"sp", 4, [SPL,SPH]>, DwarfRegNum<[-2, -2, -2, 4]>;
 }
-def IP : X86Reg<"ip", 0>;
+def IP : X86Reg<"ip", 0>, DwarfRegNum<[-2, -2, -2, 8]>;
 
 // X86-64 only, requires REX.
 let SubRegIndices = [sub_8bit, sub_8bit_hi_phony], CoveredBySubRegs = 1 in {
@@ -232,15 +233,15 @@ def R31W : X86Reg<"r31w", 31, [R31B,R31BH]>;
 
 // 32-bit registers
 let SubRegIndices = [sub_16bit, sub_16bit_hi], CoveredBySubRegs = 1 in {
-def EAX : X86Reg<"eax", 0, [AX, HAX]>, DwarfRegNum<[-2, 0, 0]>;
-def EDX : X86Reg<"edx", 2, [DX, HDX]>, DwarfRegNum<[-2, 2, 2]>;
-def ECX : X86Reg<"ecx", 1, [CX, HCX]>, DwarfRegNum<[-2, 1, 1]>;
-def EBX : X86Reg<"ebx", 3, [BX, HBX]>, DwarfRegNum<[-2, 3, 3]>;
-def ESI : X86Reg<"esi", 6, [SI, HSI]>, DwarfRegNum<[-2, 6, 6]>;
-def EDI : X86Reg<"edi", 7, [DI, HDI]>, DwarfRegNum<[-2, 7, 7]>;
-def EBP : X86Reg<"ebp", 5, [BP, HBP]>, DwarfRegNum<[-2, 4, 5]>;
-def ESP : X86Reg<"esp", 4, [SP, HSP]>, DwarfRegNum<[-2, 5, 4]>;
-def EIP : X86Reg<"eip", 0, [IP, HIP]>, DwarfRegNum<[-2, 8, 8]>;
+def EAX : X86Reg<"eax", 0, [AX, HAX]>, DwarfRegNum<[-2, 0, 0, -2]>;
+def EDX : X86Reg<"edx", 2, [DX, HDX]>, DwarfRegNum<[-2, 2, 2, -2]>;
+def ECX : X86Reg<"ecx", 1, [CX, HCX]>, DwarfRegNum<[-2, 1, 1, -2]>;
+def EBX : X86Reg<"ebx", 3, [BX, HBX]>, DwarfRegNum<[-2, 3, 3, -2]>;
+def ESI : X86Reg<"esi", 6, [SI, HSI]>, DwarfRegNum<[-2, 6, 6, -2]>;
+def EDI : X86Reg<"edi", 7, [DI, HDI]>, DwarfRegNum<[-2, 7, 7, -2]>;
+def EBP : X86Reg<"ebp", 5, [BP, HBP]>, DwarfRegNum<[-2, 4, 5, -2]>;
+def ESP : X86Reg<"esp", 4, [SP, HSP]>, DwarfRegNum<[-2, 5, 4, -2]>;
+def EIP : X86Reg<"eip", 0, [IP, HIP]>, DwarfRegNum<[-2, 8, 8, -2]>;
 }
 
 // X86-64 only, requires REX
@@ -278,55 +279,55 @@ def R31D : X86Reg<"r31d", 31, [R31W,R31WH]>;
 }
 // 64-bit registers, X86-64 only
 let SubRegIndices = [sub_32bit] in {
-def RAX : X86Reg<"rax", 0, [EAX]>, DwarfRegNum<[0, -2, -2]>;
-def RDX : X86Reg<"rdx", 2, [EDX]>, DwarfRegNum<[1, -2, -2]>;
-def RCX : X86Reg<"rcx", 1, [ECX]>, DwarfRegNum<[2, -2, -2]>;
-def RBX : X86Reg<"rbx", 3, [EBX]>, DwarfRegNum<[3, -2, -2]>;
-def RSI : X86Reg<"rsi", 6, [ESI]>, DwarfRegNum<[4, -2, -2]>;
-def RDI : X86Reg<"rdi", 7, [EDI]>, DwarfRegNum<[5, -2, -2]>;
-def RBP : X86Reg<"rbp", 5, [EBP]>, DwarfRegNum<[6, -2, -2]>;
-def RSP : X86Reg<"rsp", 4, [ESP]>, DwarfRegNum<[7, -2, -2]>;
+def RAX : X86Reg<"rax", 0, [EAX]>, DwarfRegNum<[0, -2, -2, -2]>;
+def RDX : X86Reg<"rdx", 2, [EDX]>, DwarfRegNum<[1, -2, -2, -2]>;
+def RCX : X86Reg<"rcx", 1, [ECX]>, DwarfRegNum<[2, -2, -2, -2]>;
+def RBX : X86Reg<"rbx", 3, [EBX]>, DwarfRegNum<[3, -2, -2, -2]>;
+def RSI : X86Reg<"rsi", 6, [ESI]>, DwarfRegNum<[4, -2, -2, -2]>;
+def RDI : X86Reg<"rdi", 7, [EDI]>, DwarfRegNum<[5, -2, -2, -2]>;
+def RBP : X86Reg<"rbp", 5, [EBP]>, DwarfRegNum<[6, -2, -2, -2]>;
+def RSP : X86Reg<"rsp", 4, [ESP]>, DwarfRegNum<[7, -2, -2, -2]>;
 
 // These also require REX.
-def R8  : X86Reg<"r8",   8, [R8D]>,  DwarfRegNum<[ 8, -2, -2]>;
-def R9  : X86Reg<"r9",   9, [R9D]>,  DwarfRegNum<[ 9, -2, -2]>;
-def R10 : X86Reg<"r10", 10, [R10D]>, DwarfRegNum<[10, -2, -2]>;
-def R11 : X86Reg<"r11", 11, [R11D]>, DwarfRegNum<[11, -2, -2]>;
-def R12 : X86Reg<"r12", 12, [R12D]>, DwarfRegNum<[12, -2, -2]>;
-def R13 : X86Reg<"r13", 13, [R13D]>, DwarfRegNum<[13, -2, -2]>;
-def R14 : X86Reg<"r14", 14, [R14D]>, DwarfRegNum<[14, -2, -2]>;
-def R15 : X86Reg<"r15", 15, [R15D]>, DwarfRegNum<[15, -2, -2]>;
-def RIP : X86Reg<"rip",  0, [EIP]>,  DwarfRegNum<[16, -2, -2]>;
+def R8  : X86Reg<"r8",   8, [R8D]>,  DwarfRegNum<[ 8, -2, -2, -2]>;
+def R9  : X86Reg<"r9",   9, [R9D]>,  DwarfRegNum<[ 9, -2, -2, -2]>;
+def R10 : X86Reg<"r10", 10, [R10D]>, DwarfRegNum<[10, -2, -2, -2]>;
+def R11 : X86Reg<"r11", 11, [R11D]>, DwarfRegNum<[11, -2, -2, -2]>;
+def R12 : X86Reg<"r12", 12, [R12D]>, DwarfRegNum<[12, -2, -2, -2]>;
+def R13 : X86Reg<"r13", 13, [R13D]>, DwarfRegNum<[13, -2, -2, -2]>;
+def R14 : X86Reg<"r14", 14, [R14D]>, DwarfRegNum<[14, -2, -2, -2]>;
+def R15 : X86Reg<"r15", 15, [R15D]>, DwarfRegNum<[15, -2, -2, -2]>;
+def RIP : X86Reg<"rip",  0, [EIP]>,  DwarfRegNum<[16, -2, -2, -2]>;
 // APX only, requires REX2 or EVEX.
 let PositionOrder = 4 in {
-def R16 : X86Reg<"r16", 16, [R16D]>, DwarfRegNum<[130, -2, -2]>;
-def R17 : X86Reg<"r17", 17, [R17D]>, DwarfRegNum<[131, -2, -2]>;
-def R18 : X86Reg<"r18", 18, [R18D]>, DwarfRegNum<[132, -2, -2]>;
-def R19 : X86Reg<"r19", 19, [R19D]>, DwarfRegNum<[133, -2, -2]>;
-def R20 : X86Reg<"r20", 20, [R20D]>, DwarfRegNum<[134, -2, -2]>;
-def R21 : X86Reg<"r21", 21, [R21D]>, DwarfRegNum<[135, -2, -2]>;
-def R22 : X86Reg<"r22", 22, [R22D]>, DwarfRegNum<[136, -2, -2]>;
-def R23 : X86Reg<"r23", 23, [R23D]>, DwarfRegNum<[137, -2, -2]>;
-def R24 : X86Reg<"r24", 24, [R24D]>, DwarfRegNum<[138, -2, -2]>;
-def R25 : X86Reg<"r25", 25, [R25D]>, DwarfRegNum<[139, -2, -2]>;
-def R26 : X86Reg<"r26", 26, [R26D]>, DwarfRegNum<[140, -2, -2]>;
-def R27 : X86Reg<"r27", 27, [R27D]>, DwarfRegNum<[141, -2, -2]>;
-def R28 : X86Reg<"r28", 28, [R28D]>, DwarfRegNum<[142, -2, -2]>;
-def R29 : X86Reg<"r29", 29, [R29D]>, DwarfRegNum<[143, -2, -2]>;
-def R30 : X86Reg<"r30", 30, [R30D]>, DwarfRegNum<[144, -2, -2]>;
-def R31 : X86Reg<"r31", 31, [R31D]>, DwarfRegNum<[145, -2, -2]>;
+def R16 : X86Reg<"r16", 16, [R16D]>, DwarfRegNum<[130, -2, -2, -2]>;
+def R17 : X86Reg<"r17", 17, [R17D]>, DwarfRegNum<[131, -2, -2, -2]>;
+def R18 : X86Reg<"r18", 18, [R18D]>, DwarfRegNum<[132, -2, -2, -2]>;
+def R19 : X86Reg<"r19", 19, [R19D]>, DwarfRegNum<[133, -2, -2, -2]>;
+def R20 : X86Reg<"r20", 20, [R20D]>, DwarfRegNum<[134, -2, -2, -2]>;
+def R21 : X86Reg<"r21", 21, [R21D]>, DwarfRegNum<[135, -2, -2, -2]>;
+def R22 : X86Reg<"r22", 22, [R22D]>, DwarfRegNum<[136, -2, -2, -2]>;
+def R23 : X86Reg<"r23", 23, [R23D]>, DwarfRegNum<[137, -2, -2, -2]>;
+def R24 : X86Reg<"r24", 24, [R24D]>, DwarfRegNum<[138, -2, -2, -2]>;
+def R25 : X86Reg<"r25", 25, [R25D]>, DwarfRegNum<[139, -2, -2, -2]>;
+def R26 : X86Reg<"r26", 26, [R26D]>, DwarfRegNum<[140, -2, -2, -2]>;
+def R27 : X86Reg<"r27", 27, [R27D]>, DwarfRegNum<[141, -2, -2, -2]>;
+def R28 : X86Reg<"r28", 28, [R28D]>, DwarfRegNum<[142, -2, -2, -2]>;
+def R29 : X86Reg<"r29", 29, [R29D]>, DwarfRegNum<[143, -2, -2, -2]>;
+def R30 : X86Reg<"r30", 30, [R30D]>, DwarfRegNum<[144, -2, -2, -2]>;
+def R31 : X86Reg<"r31", 31, [R31D]>, DwarfRegNum<[145, -2, -2, -2]>;
 }
 }
 
 // MMX Registers. These are actually aliased to ST0 .. ST7
-def MM0 : X86Reg<"mm0", 0>, DwarfRegNum<[41, 29, 29]>;
-def MM1 : X86Reg<"mm1", 1>, DwarfRegNum<[42, 30, 30]>;
-def MM2 : X86Reg<"mm2", 2>, DwarfRegNum<[43, 31, 31]>;
-def MM3 : X86Reg<"mm3", 3>, DwarfRegNum<[44, 32, 32]>;
-def MM4 : X86Reg<"mm4", 4>, DwarfRegNum<[45, 33, 33]>;
-def MM5 : X86Reg<"mm5", 5>, DwarfRegNum<[46, 34, 34]>;
-def MM6 : X86Reg<"mm6", 6>, DwarfRegNum<[47, 35, 35]>;
-def MM7 : X86Reg<"mm7", 7>, DwarfRegNum<[48, 36, 36]>;
+def MM0 : X86Reg<"mm0", 0>, DwarfRegNum<[41, 29, 29, 29]>;
+def MM1 : X86Reg<"mm1", 1>, DwarfRegNum<[42, 30, 30, 30]>;
+def MM2 : X86Reg<"mm2", 2>, DwarfRegNum<[43, 31, 31, 31]>;
+def MM3 : X86Reg<"mm3", 3>, DwarfRegNum<[44, 32, 32, 32]>;
+def MM4 : X86Reg<"mm4", 4>, DwarfRegNum<[45, 33, 33, 33]>;
+def MM5 : X86Reg<"mm5", 5>, DwarfRegNum<[46, 34, 34, 34]>;
+def MM6 : X86Reg<"mm6", 6>, DwarfRegNum<[47, 35, 35, 35]>;
+def MM7 : X86Reg<"mm7", 7>, DwarfRegNum<[48, 36, 36, 36]>;
 
 // Pseudo Floating Point registers
 def FP0 : X86Reg<"fp0", 0>;
@@ -339,43 +340,43 @@ def FP6 : X86Reg<"fp6", 0>;
 def FP7 : X86Reg<"fp7", 0>;
 
 // XMM Registers, used by the various SSE instruction set extensions.
-def XMM0: X86Reg<"xmm0", 0>, DwarfRegNum<[17, 21, 21]>;
-def XMM1: X86Reg<"xmm1", 1>, DwarfRegNum<[18, 22, 22]>;
-def XMM2: X86Reg<"xmm2", 2>, DwarfRegNum<[19, 23, 23]>;
-def XMM3: X86Reg<"xmm3", 3>, DwarfRegNum<[20, 24, 24]>;
-def XMM4: X86Reg<"xmm4", 4>, DwarfRegNum<[21, 25, 25]>;
-def XMM5: X86Reg<"xmm5", 5>, DwarfRegNum<[22, 26, 26]>;
-def XMM6: X86Reg<"xmm6", 6>, DwarfRegNum<[23, 27, 27]>;
-def XMM7: X86Reg<"xmm7", 7>, DwarfRegNum<[24, 28, 28]>;
+def XMM0: X86Reg<"xmm0", 0>, DwarfRegNum<[17, 21, 21, 21]>;
+def XMM1: X86Reg<"xmm1", 1>, DwarfRegNum<[18, 22, 22, 22]>;
+def XMM2: X86Reg<"xmm2", 2>, DwarfRegNum<[19, 23, 23, 23]>;
+def XMM3: X86Reg<"xmm3", 3>, DwarfRegNum<[20, 24, 24, 24]>;
+def XMM4: X86Reg<"xmm4", 4>, DwarfRegNum<[21, 25, 25, 25]>;
+def XMM5: X86Reg<"xmm5", 5>, DwarfRegNum<[22, 26, 26, 26]>;
+def XMM6: X86Reg<"xmm6", 6>, DwarfRegNum<[23, 27, 27, 27]>;
+def XMM7: X86Reg<"xmm7", 7>, DwarfRegNum<[24, 28, 28, 28]>;
 
 // X86-64 only
-def XMM8:  X86Reg<"xmm8",   8>, DwarfRegNum<[25, -2, -2]>;
-def XMM9:  X86Reg<"xmm9",   9>, DwarfRegNum<[26, -2, -2]>;
-def XMM10: X86Reg<"xmm10", 10>, DwarfRegNum<[27, -2, -2]>;
-def XMM11: X86Reg<"xmm11", 11>, DwarfRegNum<[28, -2, -2]>;
-def XMM12: X86Reg<"xmm12", 12>, DwarfRegNum<[29, -2, -2]>;
-def XMM13: X86Reg<"xmm13", 13>, DwarfRegNum<[30, -2, -2]>;
-def XMM14: X86Reg<"xmm14", 14>, DwarfRegNum<[31, -2, -2]>;
-def XMM15: X86Reg<"xmm15", 15>, DwarfRegNum<[32, -2, -2]>;
+def XMM8:  X86Reg<"xmm8",   8>, DwarfRegNum<[25, -2, -2, -2]>;
+def XMM9:  X86Reg<"xmm9",   9>, DwarfRegNum<[26, -2, -2, -2]>;
+def XMM10: X86Reg<"xmm10", 10>, DwarfRegNum<[27, -2, -2, -2]>;
+def XMM11: X86Reg<"xmm11", 11>, DwarfRegNum<[28, -2, -2, -2]>;
+def XMM12: X86Reg<"xmm12", 12>, DwarfRegNum<[29, -2, -2, -2]>;
+def XMM13: X86Reg<"xmm13", 13>, DwarfRegNum<[30, -2, -2, -2]>;
+def XMM14: X86Reg<"xmm14", 14>, DwarfRegNum<[31, -2, -2, -2]>;
+def XMM15: X86Reg<"xmm15", 15>, DwarfRegNum<[32, -2, -2, -2]>;
 
 let PositionOrder = 2 in {
 // XMM16-31 registers, used by AVX-512 instructions.
-def XMM16:  X86Reg<"xmm16", 16>, DwarfRegNum<[67, -2, -2]>;
-def XMM17:  X86Reg<"xmm17", 17>, DwarfRegNum<[68, -2, -2]>;
-def XMM18:  X86Reg<"xmm18", 18>, DwarfRegNum<[69, -2, -2]>;
-def XMM19:  X86Reg<"xmm19", 19>, DwarfRegNum<[70, -2, -2]>;
-def XMM20:  X86Reg<"xmm20", 20>, DwarfRegNum<[71, -2, -2]>;
-def XMM21:  X86Reg<"xmm21", 21>, DwarfRegNum<[72, -2, -2]>;
-def XMM22:  X86Reg<"xmm22", 22>, DwarfRegNum<[73, -2, -2]>;
-def XMM23:  X86Reg<"xmm23", 23>, DwarfRegNum<[74, -2, -2]>;
-def XMM24:  X86Reg<"xmm24", 24>, DwarfRegNum<[75, -2, -2]>;
-def XMM25:  X86Reg<"xmm25", 25>, DwarfRegNum<[76, -2, -2]>;
-def XMM26:  X86Reg<"xmm26", 26>, DwarfRegNum<[77, -2, -2]>;
-def XMM27:  X86Reg<"xmm27", 27>, DwarfRegNum<[78, -2, -2]>;
-def XMM28:  X86Reg<"xmm28", 28>, DwarfRegNum<[79, -2, -2]>;
-def XMM29:  X86Reg<"xmm29", 29>, DwarfRegNum<[80, -2, -2]>;
-def XMM30:  X86Reg<"xmm30", 30>, DwarfRegNum<[81, -2, -2]>;
-def XMM31:  X86Reg<"xmm31", 31>, DwarfRegNum<[82, -2, -2]>;
+def XMM16:  X86Reg<"xmm16", 16>, DwarfRegNum<[67, -2, -2, -2]>;
+def XMM17:  X86Reg<"xmm17", 17>, DwarfRegNum<[68, -2, -2, -2]>;
+def XMM18:  X86Reg<"xmm18", 18>, DwarfRegNum<[69, -2, -2, -2]>;
+def XMM19:  X86Reg<"xmm19", 19>, DwarfRegNum<[70, -2, -2, -2]>;
+def XMM20:  X86Reg<"xmm20", 20>, DwarfRegNum<[71, -2, -2, -2]>;
+def XMM21:  X86Reg<"xmm21", 21>, DwarfRegNum<[72, -2, -2, -2]>;
+def XMM22:  X86Reg<"xmm22", 22>, DwarfRegNum<[73, -2, -2, -2]>;
+def XMM23:  X86Reg<"xmm23", 23>, DwarfRegNum<[74, -2, -2, -2]>;
+def XMM24:  X86Reg<"xmm24", 24>, DwarfRegNum<[75, -2, -2, -2]>;
+def XMM25:  X86Reg<"xmm25", 25>, DwarfRegNum<[76, -2, -2, -2]>;
+def XMM26:  X86Reg<"xmm26", 26>, DwarfRegNum<[77, -2, -2, -2]>;
+def XMM27:  X86Reg<"xmm27", 27>, DwarfRegNum<[78, -2, -2, -2]>;
+def XMM28:  X86Reg<"xmm28", 28>, DwarfRegNum<[79, -2, -2, -2]>;
+def XMM29:  X86Reg<"xmm29", 29>, DwarfRegNum<[80, -2, -2, -2]>;
+def XMM30:  X86Reg<"xmm30", 30>, DwarfRegNum<[81, -2, -2, -2]>;
+def XMM31:  X86Reg<"xmm31", 31>, DwarfRegNum<[82, -2, -2, -2]>;
 }
 
 // YMM0-15 registers, used by AVX instructions and
@@ -404,14 +405,14 @@ let SubRegIndices = [sub_ymm], PositionOrder = 2 in {
 
 let PositionOrder = 2 in {
 // Mask Registers, used by AVX-512 instructions.
-def K0 : X86Reg<"k0", 0>, DwarfRegNum<[118,  93,  93]>;
-def K1 : X86Reg<"k1", 1>, DwarfRegNum<[119,  94,  94]>;
-def K2 : X86Reg<"k2", 2>, DwarfRegNum<[120,  95,  95]>;
-def K3 : X86Reg<"k3", 3>, DwarfRegNum<[121,  96,  96]>;
-def K4 : X86Reg<"k4", 4>, DwarfRegNum<[122,  97,  97]>;
-def K5 : X86Reg<"k5", 5>, DwarfRegNum<[123,  98,  98]>;
-def K6 : X86Reg<"k6", 6>, DwarfRegNum<[124,  99,  99]>;
-def K7 : X86Reg<"k7", 7>, DwarfRegNum<[125, 100, 100]>;
+def K0 : X86Reg<"k0", 0>, DwarfRegNum<[118,  93,  93, 93]>;
+def K1 : X86Reg<"k1", 1>, DwarfRegNum<[119,  94,  94, 94]>;
+def K2 : X86Reg<"k2", 2>, DwarfRegNum<[120,  95,  95, 95]>;
+def K3 : X86Reg<"k3", 3>, DwarfRegNum<[121,  96,  96, 96]>;
+def K4 : X86Reg<"k4", 4>, DwarfRegNum<[122,  97,  97, 97]>;
+def K5 : X86Reg<"k5", 5>, DwarfRegNum<[123,  98,  98, 98]>;
+def K6 : X86Reg<"k6", 6>, DwarfRegNum<[124,  99,  99, 99]>;
+def K7 : X86Reg<"k7", 7>, DwarfRegNum<[125, 100, 100, 100]>;
 // Mask register pairs
 def KPAIRS : RegisterTuples<[sub_mask_0, sub_mask_1],
                              [(add K0, K2, K4, K6), (add K1, K3, K5, K7)]>;
@@ -433,14 +434,14 @@ let PositionOrder = 3 in {
 // pseudo registers, but we still mark them as aliasing FP registers. That
 // way both kinds can be live without exceeding the stack depth. ST registers
 // are only live around inline assembly.
-def ST0 : X86Reg<"st", 0>, DwarfRegNum<[33, 12, 11]>;
-def ST1 : X86Reg<"st(1)", 1>, DwarfRegNum<[34, 13, 12]>;
-def ST2 : X86Reg<"st(2)", 2>, DwarfRegNum<[35, 14, 13]>;
-def ST3 : X86Reg<"st(3)", 3>, DwarfRegNum<[36, 15, 14]>;
-def ST4 : X86Reg<"st(4)", 4>, DwarfRegNum<[37, 16, 15]>;
-def ST5 : X86Reg<"st(5)", 5>, DwarfRegNum<[38, 17, 16]>;
-def ST6 : X86Reg<"st(6)", 6>, DwarfRegNum<[39, 18, 17]>;
-def ST7 : X86Reg<"st(7)", 7>, DwarfRegNum<[40, 19, 18]>;
+def ST0 : X86Reg<"st", 0>, DwarfRegNum<[33, 12, 11, 11]>;
+def ST1 : X86Reg<"st(1)", 1>, DwarfRegNum<[34, 13, 12, 12]>;
+def ST2 : X86Reg<"st(2)", 2>, DwarfRegNum<[35, 14, 13, 13]>;
+def ST3 : X86Reg<"st(3)", 3>, DwarfRegNum<[36, 15, 14, 14]>;
+def ST4 : X86Reg<"st(4)", 4>, DwarfRegNum<[37, 16, 15, 15]>;
+def ST5 : X86Reg<"st(5)", 5>, DwarfRegNum<[38, 17, 16, 16]>;
+def ST6 : X86Reg<"st(6)", 6>, DwarfRegNum<[39, 18, 17, 17]>;
+def ST7 : X86Reg<"st(7)", 7>, DwarfRegNum<[40, 19, 18, 18]>;
 
 // Floating-point status word
 def FPSW : X86Reg<"fpsr", 0>;
@@ -460,24 +461,24 @@ def MXCSR : X86Reg<"mxcsr", 0>;
 // reading and updating those flags independently of all the others. We don't
 // want to create false dependencies between these instructions and so we use
 // a separate register to model them.
-def EFLAGS : X86Reg<"flags", 0>, DwarfRegNum<[49, 9, 9]>;
+def EFLAGS : X86Reg<"flags", 0>, DwarfRegNum<[49, 9, 9, 9]>;
 def _EFLAGS : X86Reg<"eflags", 0>, DwarfRegAlias<EFLAGS>;
-def RFLAGS : X86Reg<"rflags", 0>, DwarfRegNum<[49, -2, -2]>;
+def RFLAGS : X86Reg<"rflags", 0>, DwarfRegNum<[49, -2, -2, -2]>;
 
 // The direction flag.
 def DF : X86Reg<"dirflag", 0>;
 
 
 // Segment registers
-def CS : X86Reg<"cs", 1>, DwarfRegNum<[51, -2, 41]>;
-def DS : X86Reg<"ds", 3>, DwarfRegNum<[53, -2, 43]>;
-def SS : X86Reg<"ss", 2>, DwarfRegNum<[52, -2, 42]>;
-def ES : X86Reg<"es", 0>, DwarfRegNum<[50, -2, 40]>;
-def FS : X86Reg<"fs", 4>, DwarfRegNum<[54, -2, 44]>;
-def GS : X86Reg<"gs", 5>, DwarfRegNum<[55, -2, 45]>;
+def CS : X86Reg<"cs", 1>, DwarfRegNum<[51, -2, 41, 41]>;
+def DS : X86Reg<"ds", 3>, DwarfRegNum<[53, -2, 43, 43]>;
+def SS : X86Reg<"ss", 2>, DwarfRegNum<[52, -2, 42, 42]>;
+def ES : X86Reg<"es", 0>, DwarfRegNum<[50, -2, 40, 40]>;
+def FS : X86Reg<"fs", 4>, DwarfRegNum<[54, -2, 44, 44]>;
+def GS : X86Reg<"gs", 5>, DwarfRegNum<[55, -2, 45, 45]>;
 
-def FS_BASE : X86Reg<"fs.base", 0>, DwarfRegNum<[58, -2, -2]>;
-def GS_BASE : X86Reg<"gs.base", 0>, DwarfRegNum<[59, -2, -2]>;
+def FS_BASE : X86Reg<"fs.base", 0>, DwarfRegNum<[58, -2, -2, -2]>;
+def GS_BASE : X86Reg<"gs.base", 0>, DwarfRegNum<[59, -2, -2, -2]>;
 
 // Debug registers
 def DR0  : X86Reg<"dr0",   0>;
@@ -642,6 +643,21 @@ def GR8_NOREX : RegisterClass<"X86", [i8], 8,
 // GR16_NOREX - GR16 registers which do not require a REX prefix.
 def GR16_NOREX : RegisterClass<"X86", [i16], 16,
                                (add AX, CX, DX, SI, DI, BX, BP, SP)>;
+
+// IA-16 has only the original 8086 general-purpose registers.  Keep these
+// classes separate from GR8/GR16 so the IA-16 allocator can never acquire a
+// register that requires a 32-bit register file or a REX/APX encoding.  SP is
+// deliberately absent from the allocatable class.
+def IA16_GR8 : RegisterClass<"X86", [i8], 8,
+                               (add AL, CL, DL, BL, AH, CH, DH, BH)>;
+def IA16_GR16_ABCD : RegisterClass<"X86", [i16], 16,
+                                      (add AX, CX, DX, BX)>;
+def IA16_GR16 : RegisterClass<"X86", [i16], 16,
+                                (add AX, CX, DX, BX, SI, DI, BP)>;
+// The A inline-asm constraint splits DX:AX in low-word-first order.
+def IA16_GR16_AD : RegisterClass<"X86", [i16], 16, (add AX, DX)>;
+def IA16_ADDR16 : RegisterClass<"X86", [i16], 16,
+                                  (add BX, BP, SI, DI)>;
 // GR32_NOREX - GR32 registers which do not require a REX prefix.
 def GR32_NOREX : RegisterClass<"X86", [i32], 32,
                                (add EAX, ECX, EDX, ESI, EDI, EBX, EBP, ESP)>;

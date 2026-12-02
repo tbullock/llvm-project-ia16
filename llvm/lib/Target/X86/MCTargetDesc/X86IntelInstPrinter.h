@@ -21,8 +21,8 @@ namespace llvm {
 class X86IntelInstPrinter final : public X86InstPrinterCommon {
 public:
   X86IntelInstPrinter(const MCAsmInfo &MAI, const MCInstrInfo &MII,
-                      const MCRegisterInfo &MRI)
-    : X86InstPrinterCommon(MAI, MII, MRI) {}
+                      const MCRegisterInfo &MRI, bool IsIA16 = false)
+      : X86InstPrinterCommon(MAI, MII, MRI, IsIA16) {}
 
   void printRegName(raw_ostream &OS, MCRegister Reg) override;
   void printInst(const MCInst *MI, uint64_t Address, StringRef Annot,

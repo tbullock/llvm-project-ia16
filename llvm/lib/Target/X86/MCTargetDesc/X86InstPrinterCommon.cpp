@@ -16,6 +16,7 @@
 #include "llvm/MC/MCAsmInfo.h"
 #include "llvm/MC/MCExpr.h"
 #include "llvm/MC/MCInst.h"
+#include "llvm/MC/MCInstrAnalysis.h"
 #include "llvm/MC/MCInstrDesc.h"
 #include "llvm/MC/MCInstrInfo.h"
 #include "llvm/MC/MCSubtargetInfo.h"
@@ -363,7 +364,12 @@ void X86InstPrinterCommon::printPCRelImm(const MCInst *MI, uint64_t Address,
   if (Op.isImm()) {
     if (PrintBranchImmAsAddress) {
       uint64_t Target = Address + Op.getImm();
-      if (MAI.getCodePointerSize() == 4)
+      // IA16 MC address-record width describes packed DWARF addresses, not
+      // CPU near-branch arithmetic. Use the same explicit segment context as
+      // branch annotations; an absent context retains linear object addresses.
+      if (IsIA16 && MIA)
+        MIA->evaluateBranch(*MI, Address, 0, Target);
+      else if (!IsIA16 && MAI.getCodePointerSize() == 4)
         Target &= 0xffffffff;
       markup(O, Markup::Target) << formatHex(Target);
     } else

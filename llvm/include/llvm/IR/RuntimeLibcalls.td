@@ -74,6 +74,7 @@ def IsThumb : LibcallPredicate<[{TT.isThumb()}]>;
 def IsAVR : LibcallPredicate<[{TT.getArch() == Triple::avr}]>;
 def IsDXIL : LibcallPredicate<[{TT.isDXIL()}]>;
 def IsHexagon : LibcallPredicate<[{TT.getArch() == Triple::hexagon}]>;
+def IsIA16 : LibcallPredicate<[{TT.getArch() == Triple::ia16}]>;
 def IsLanai : LibcallPredicate<[{TT.getArch() == Triple::lanai}]>;
 def IsMSP430 : LibcallPredicate<[{TT.getArch() == Triple::msp430}]>;
 def IsNVPTX : LibcallPredicate<[{TT.isNVPTX()}]>;
@@ -5219,6 +5220,14 @@ def : LibraryExclusion<"libm", isWasm, [sincos, sincosf, sincosl]>;
 //===----------------------------------------------------------------------===//
 // Legacy Default Runtime Libcalls
 //===----------------------------------------------------------------------===//
+
+// IA-16 uses the compiler-rt/libgcc-compatible helper names for multiword
+// integer operations and software floating point. Its hosted sysroot provides
+// the libc entries from the same default set.
+def isIA16 : RuntimeLibcallAvailability<(all_of IsIA16)>;
+def IA16SystemLibrary
+    : SystemRuntimeLibrary<isIA16,
+      (add DefaultRuntimeLibcallImpls, DefaultStackProtector)>;
 
 // TODO: Should make every target explicit.
 def isDefaultLibcallArch : RuntimeLibcallAvailability<

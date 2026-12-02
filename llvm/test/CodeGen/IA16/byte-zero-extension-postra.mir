@@ -1,0 +1,46 @@
+# REQUIRES: ia16-registered-target
+# RUN: llc -mtriple=ia16-pc-dos-elf -mcpu=i8086 -run-pass=postrapseudos -verify-machineinstrs %s -o - | FileCheck %s
+
+--- |
+  define void @low_alias() { ret void }
+  define void @high_alias() { ret void }
+  define void @disjoint() { ret void }
+...
+# CHECK-LABEL: name: low_alias
+# CHECK: $bh = MOV8ri 0, implicit $bl, implicit-def $bx
+# CHECK-NEXT: RET16 implicit $bx
+---
+name: low_alias
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $bl
+    $bx = IA16_ZEXT8_16 killed $bl, implicit-def dead $eflags
+    RET16 implicit $bx
+...
+# CHECK-LABEL: name: high_alias
+# CHECK: $dl = MOV8rr killed $dh
+# CHECK-NEXT: $dh = MOV8ri 0, implicit $dl, implicit-def $dx
+# CHECK-NEXT: RET16 implicit $dx
+---
+name: high_alias
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $dh
+    $dx = IA16_ZEXT8_16 killed $dh, implicit-def dead $eflags
+    RET16 implicit $dx
+...
+# CHECK-LABEL: name: disjoint
+# CHECK: $ax = XOR16rr undef $ax, undef $ax, implicit-def $eflags
+# CHECK-NEXT: $al = MOV8rr $ch
+# CHECK-NEXT: RET16 implicit $ax, implicit $ch
+---
+name: disjoint
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $ch
+    $ax = IA16_ZEXT8_16 $ch, implicit-def dead $eflags
+    RET16 implicit $ax, implicit $ch
+...

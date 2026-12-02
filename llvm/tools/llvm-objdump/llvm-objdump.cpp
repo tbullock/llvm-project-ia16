@@ -709,8 +709,10 @@ public:
       // is relative to the next instruction and the length of a MCInst is
       // difficult to measure (x86), this is the address of the next
       // instruction.
+      const Triple &TT = STI.getTargetTriple();
       uint64_t Addr =
-          Address.Address + (STI.getTargetTriple().isX86() ? Bytes.size() : 0);
+          Address.Address +
+          (TT.isX86() || TT.getArch() == Triple::ia16 ? Bytes.size() : 0);
       IP.printInst(MI, Addr, "", STI, OS);
     } else
       OS << "\t<unknown>";
@@ -1670,10 +1672,11 @@ static void collectLocalBranchTargets(
   // Supported by certain targets.
   const bool isPPC = STI->getTargetTriple().isPPC();
   const bool isX86 = STI->getTargetTriple().isX86();
+  const bool isIA16 = STI->getTargetTriple().getArch() == Triple::ia16;
   const bool isAArch64 = STI->getTargetTriple().isAArch64();
   const bool isBPF = STI->getTargetTriple().isBPF();
   const bool isRISCV = STI->getTargetTriple().isRISCV();
-  if (!isPPC && !isX86 && !isAArch64 && !isBPF && !isRISCV)
+  if (!isPPC && !isX86 && !isIA16 && !isAArch64 && !isBPF && !isRISCV)
     return;
 
   if (MIA)
@@ -1875,6 +1878,10 @@ disassembleObject(ObjectFile &Obj, const ObjectFile &DbgObj,
   std::unique_ptr<std::map<SectionRef, RISCVISASymSection>>
       AllRISCVISAMappingSymbols;
   SectionSymbolsTy AbsoluteSymbols;
+  SmallVector<uint64_t, 2> IA16CodeBases;
+  bool IA16AutoCodeBanks = false;
+  const bool IsIA16 =
+      DT->SubtargetInfo->getTargetTriple().getArch() == Triple::ia16;
   const StringRef FileName = Obj.getFileName();
   if (isRISCVElf(Obj)) {
     ISATargets = std::make_unique<RISCVISATargetCache>(FileName);
@@ -1890,6 +1897,19 @@ disassembleObject(ObjectFile &Obj, const ObjectFile &DbgObj,
     }
     if (NameOrErr->empty() && !(Obj.isXCOFF() && SymbolDescription))
       continue;
+
+    if (IsIA16 && Obj.isELF() && !Obj.isRelocatableObject() &&
+        !(cantFail(Symbol.getFlags()) & SymbolRef::SF_Undefined)) {
+      if (*NameOrErr == "__ia16_code_base" ||
+          *NameOrErr == "__ia16_far_code_base") {
+        uint64_t Base = unwrapOrError(Symbol.getAddress(), FileName);
+        if (Base <= UINT32_MAX && Base % 16 == 0)
+          IA16CodeBases.push_back(Base);
+      }
+      IA16AutoCodeBanks |= *NameOrErr == "__ia16_auto_code_bank_pool_medium" ||
+                           *NameOrErr == "__ia16_auto_code_bank_pool_large" ||
+                           *NameOrErr == "__ia16_auto_code_bank_pool_huge";
+    }
 
     if (Obj.isELF() &&
         (cantFail(Symbol.getFlags()) & SymbolRef::SF_FormatSpecific)) {
@@ -2094,6 +2114,40 @@ disassembleObject(ObjectFile &Obj, const ObjectFile &DbgObj,
     uint64_t SectSize = Section.getSize();
     if (!SectSize)
       continue;
+
+    // Near branches wrap offsets relative to CS, not the high bits of the ELF
+    // VMA. Both real linear and protected selector:offset layouts describe CS
+    // with these linker symbols. Without an unambiguous base, retain linear
+    // object arithmetic rather than guessing a segment from the address.
+    std::optional<uint64_t> IA16CodeBase;
+    if (IsIA16 && Obj.isELF() && Section.isText() && SectSize <= 0x10000) {
+      if (Obj.isRelocatableObject() && SectionAddr == 0) {
+        IA16CodeBase = 0;
+      } else if (llvm::is_contained(IA16CodeBases, SectionAddr)) {
+        IA16CodeBase = SectionAddr;
+      } else {
+        for (uint64_t Base : IA16CodeBases) {
+          if (SectionAddr >= Base && SectionAddr - Base < 0x10000 &&
+              SectSize <= 0x10000 - (SectionAddr - Base)) {
+            if (IA16CodeBase && *IA16CodeBase != Base) {
+              IA16CodeBase.reset();
+              break;
+            }
+            IA16CodeBase = Base;
+          }
+        }
+      }
+      // The automatic-bank linker contract reserves these output sections,
+      // each paragraph-aligned and with its own offset-zero code base.
+      StringRef Name = unwrapOrError(Section.getName(), FileName);
+      if (IA16AutoCodeBanks && SectionAddr % 16 == 0 &&
+          Name.consume_front(".ia16.code.") && Name.size() == 4 &&
+          Name != "0000" &&
+          llvm::all_of(Name, [](char C) { return isDigit(C); }))
+        IA16CodeBase = SectionAddr;
+    }
+    if (IsIA16 && DT->InstrAnalysis)
+      DT->InstrAnalysis->setCodeSegmentBase(IA16CodeBase);
 
     // For relocatable object files, read the LLVM_BB_ADDR_MAP section
     // corresponding to this section, if present.
@@ -2545,11 +2599,19 @@ disassembleObject(ObjectFile &Obj, const ObjectFile &DbgObj,
 
           DT->InstPrinter->setCommentStream(CommentStream);
 
+          // Numeric operands use adjusted VMAs; annotations and local-label
+          // lookup below use original object addresses. Translate the segment
+          // origin with the PC for printing, then restore the lookup domain.
+          if (IsIA16 && DT->InstrAnalysis && IA16CodeBase)
+            DT->InstrAnalysis->setCodeSegmentBase(*IA16CodeBase +
+                                                  VMAAdjustment);
           DT->Printer->printInst(
               *DT->InstPrinter, Disassembled ? &Inst : nullptr,
               Bytes.slice(Index, Size),
               {SectionAddr + Index + VMAAdjustment, Section.getIndex()}, FOS,
               "", *DT->SubtargetInfo, &SP, Obj.getFileName(), &Rels, LEP);
+          if (IsIA16 && DT->InstrAnalysis)
+            DT->InstrAnalysis->setCodeSegmentBase(IA16CodeBase);
 
           DT->InstPrinter->setCommentStream(llvm::nulls());
 

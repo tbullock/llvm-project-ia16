@@ -13,6 +13,8 @@
 #include "llvm/AsmParser/Parser.h"
 #include "llvm/Bitcode/BitcodeReader.h"
 #include "llvm/Bitcode/BitcodeWriter.h"
+#include "llvm/Bitcode/LLVMBitCodes.h"
+#include "llvm/Bitstream/BitstreamWriter.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/DebugProgramInstruction.h"
 #include "llvm/IR/Function.h"
@@ -67,6 +69,92 @@ static std::unique_ptr<Module> getLazyModuleFromAssembly(LLVMContext &Context,
   if (!ModuleOrErr)
     report_fatal_error("Could not parse bitcode module");
   return std::move(ModuleOrErr.get());
+}
+
+TEST(BitReaderTest, ModuleInfoWithoutIRDeserialization) {
+  LLVMContext Context;
+  auto M =
+      parseAssembly(Context, "target triple = \"x86_64-unknown-linux-gnu\"\n"
+                             "define void @f() { ret void }\n");
+  auto Check = [&](StringRef Buffer, StringRef Triple, bool Metadata) {
+    auto Modules = getBitcodeModuleList(MemoryBufferRef(Buffer, "test"));
+    ASSERT_TRUE(bool(Modules));
+    ASSERT_EQ(Modules->size(), 1u);
+    auto Info = Modules->front().getModuleInfo();
+    ASSERT_TRUE(bool(Info));
+    EXPECT_EQ(Info->TargetTriple, Triple);
+    EXPECT_EQ(Info->HasModuleMetadata, Metadata);
+  };
+  SmallString<1024> Full;
+  raw_svector_ostream FullOS(Full);
+  WriteBitcodeToFile(*M, FullOS);
+  Check(Full, "x86_64-unknown-linux-gnu", false);
+
+  M->addModuleFlag(Module::Error, "test.flag", 1u);
+  SmallString<1024> Metadata;
+  raw_svector_ostream MetadataOS(Metadata);
+  WriteBitcodeToFile(*M, MetadataOS);
+  Check(Metadata, "x86_64-unknown-linux-gnu", true);
+
+  SmallString<1024> Minimized;
+  raw_svector_ostream MinimizedOS(Minimized);
+  ModuleSummaryIndex Index(false);
+  ModuleHash Hash = {};
+  writeThinLinkBitcodeToFile(*M, MinimizedOS, Index, Hash);
+  Check(Minimized, "", false);
+}
+
+TEST(BitReaderTest, ModuleInfoUsesEachOriginalModule) {
+  LLVMContext Context;
+  auto First =
+      parseAssembly(Context, "target triple = \"x86_64-unknown-linux-gnu\"\n"
+                             "define void @f() { ret void }\n");
+  auto Second =
+      parseAssembly(Context, "target triple = \"aarch64-unknown-linux-gnu\"\n"
+                             "define void @g() { ret void }\n");
+  Second->addModuleFlag(Module::Error, "test.flag", 1u);
+  SmallString<1024> Buffer;
+  BitcodeWriter Writer(Buffer);
+  Writer.writeModule(*First);
+  Writer.writeModule(*Second);
+  Writer.writeStrtab();
+  auto Modules = getBitcodeModuleList(MemoryBufferRef(Buffer, "test"));
+  ASSERT_TRUE(bool(Modules));
+  ASSERT_EQ(Modules->size(), 2u);
+  auto FirstInfo = (*Modules)[0].getModuleInfo();
+  auto SecondInfo = (*Modules)[1].getModuleInfo();
+  ASSERT_TRUE(bool(FirstInfo));
+  ASSERT_TRUE(bool(SecondInfo));
+  EXPECT_EQ(FirstInfo->TargetTriple, "x86_64-unknown-linux-gnu");
+  EXPECT_FALSE(FirstInfo->HasModuleMetadata);
+  EXPECT_EQ(SecondInfo->TargetTriple, "aarch64-unknown-linux-gnu");
+  EXPECT_TRUE(SecondInfo->HasModuleMetadata);
+}
+
+TEST(BitReaderTest, ModuleInfoUsesLastTripleRecord) {
+  SmallVector<char, 128> Buffer;
+  BitstreamWriter Stream(Buffer);
+  Stream.Emit('B', 8);
+  Stream.Emit('C', 8);
+  Stream.Emit(0xc0, 8);
+  Stream.Emit(0xde, 8);
+  Stream.EnterSubblock(bitc::MODULE_BLOCK_ID, 3);
+  SmallVector<uint64_t, 32> Record{2};
+  Stream.EmitRecord(bitc::MODULE_CODE_VERSION, Record);
+  for (StringRef Triple :
+       {"x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"}) {
+    Record.assign(Triple.begin(), Triple.end());
+    Stream.EmitRecord(bitc::MODULE_CODE_TRIPLE, Record);
+  }
+  Stream.ExitBlock();
+  auto Modules = getBitcodeModuleList(
+      MemoryBufferRef(StringRef(Buffer.data(), Buffer.size()), "test"));
+  ASSERT_TRUE(bool(Modules));
+  ASSERT_EQ(Modules->size(), 1u);
+  auto Info = Modules->front().getModuleInfo();
+  ASSERT_TRUE(bool(Info));
+  EXPECT_EQ(Info->TargetTriple, "aarch64-unknown-linux-gnu");
+  EXPECT_FALSE(Info->HasModuleMetadata);
 }
 
 // Tests that lazy evaluation can parse functions out of order.

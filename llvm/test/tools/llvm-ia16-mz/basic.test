@@ -1,0 +1,239 @@
+# RUN: split-file %s %t
+# RUN: yaml2obj %t/com.yaml -o %t.com.elf
+# RUN: llvm-ia16-mz --format=com -o %t.com %t.com.elf
+# RUN: %python -c "import pathlib; print(pathlib.Path(r'%t.com').read_bytes().hex())" | FileCheck %s --check-prefix=COMHEX
+# RUN: yaml2obj %t/mz.yaml -o %t.mz.elf
+# RUN: llvm-ia16-mz --format=mz --ss=16 --sp=4096 -o %t.exe %t.mz.elf
+# RUN: %python -c "import pathlib; print(pathlib.Path(r'%t.exe').read_bytes().hex())" | FileCheck %s --check-prefix=MZHEX
+# RUN: yaml2obj %t/mz-reloc.yaml -o %t.mz-reloc.elf
+# RUN: llvm-ia16-mz --format=mz -o %t-reloc.exe %t.mz-reloc.elf
+# RUN: %python -c "import pathlib; print(pathlib.Path(r'%t-reloc.exe').read_bytes().hex())" | FileCheck %s --check-prefix=MZRELOC
+# RUN: yaml2obj %t/mz-bss.yaml -o %t.mz-bss.elf
+# RUN: llvm-ia16-mz --format=mz -o %t-bss.exe %t.mz-bss.elf
+# RUN: %python -c "import pathlib; print(pathlib.Path(r'%t-bss.exe').read_bytes().hex())" | FileCheck %s --check-prefix=MZBSS
+# RUN: yaml2obj %t/com-overflow.yaml -o %t.com-overflow.elf
+# RUN: not llvm-ia16-mz --format=com -o %t-overflow.com %t.com-overflow.elf 2>&1 | FileCheck %s --check-prefix=OVERFLOW
+# RUN: yaml2obj %t/com-stack-edge.yaml -o %t.stack-edge.elf
+# RUN: llvm-ia16-mz --format=com -o %t.stack-edge.com %t.stack-edge.elf
+# RUN: %python -c "import pathlib; assert pathlib.Path(r'%t.stack-edge.com').read_bytes() == bytes.fromhex('c3')"
+# RUN: yaml2obj %t/com-stack-overflow.yaml -o %t.stack-overflow.elf
+# RUN: not llvm-ia16-mz --format=com -o %t.stack-overflow.com %t.stack-overflow.elf 2>&1 | FileCheck %s --check-prefix=STACK
+# RUN: llvm-ia16-mz --format=com --com-stack-size=4 -o %t.small-stack.com %t.stack-overflow.elf
+# RUN: not llvm-ia16-mz --format=com --com-stack-size=1 -o %t.bad-stack.com %t.com.elf 2>&1 | FileCheck %s --check-prefix=BADSTACK
+# RUN: not llvm-ia16-mz --format=com --ss=0 -o %t.bad-option.com %t.com.elf 2>&1 | FileCheck %s --check-prefix=BADOPTION
+# RUN: yaml2obj %t/com-bss-reloc.yaml -o %t.bss-reloc.elf
+# RUN: not llvm-ia16-mz --format=com -o %t.bss-reloc.com %t.bss-reloc.elf 2>&1 | FileCheck %s --check-prefix=RELOC
+# RUN: yaml2obj %t/com-invalid-reloc.yaml -o %t.invalid-reloc.elf
+# RUN: not llvm-ia16-mz --format=com -o %t.invalid-reloc.com %t.invalid-reloc.elf 2>&1 | FileCheck %s --check-prefix=INVALIDRELOC
+# RUN: yaml2obj %t/com-data-entry.yaml -o %t.data-entry.elf
+# RUN: not llvm-ia16-mz --format=com -o %t.data-entry.com %t.data-entry.elf 2>&1 | FileCheck %s --check-prefix=ENTRY
+
+# COMHEX: b80100c3
+# MZHEX: 4d5a24000100000002000f01ffff100000100000000000001c00000000000000b80100c3
+# MZRELOC: 4d5a2400010001000200ff0fffff0000feff0000000000001c00000002000000b80100c3
+# MZBSS: 4d5a2400010000000200ff0fffff0000feff0000000000001c00000000000000b80100c3
+# OVERFLOW: .COM load image and BSS exceed the 65280-byte limit
+# STACK: .COM load image and BSS leave insufficient stack space
+# BADSTACK: .COM stack size must be an even number
+# BADOPTION: MZ allocation and stack options are invalid for .COM output
+# RELOC: .COM output cannot contain segment loader relocations
+# INVALIDRELOC: invalid ELF relocation section:
+# ENTRY: .COM entry point must name executable bytes at 0x100
+
+#--- com.yaml
+--- !ELF
+FileHeader:
+  Class:   ELFCLASS32
+  Data:    ELFDATA2LSB
+  Type:    ET_EXEC
+  Machine: EM_386
+  Entry:   0x100
+Sections:
+  - Name:    .text
+    Type:    SHT_PROGBITS
+    Flags:   [ SHF_ALLOC, SHF_EXECINSTR ]
+    Address: 0x100
+    Content: B80100C3
+
+#--- mz-reloc.yaml
+--- !ELF
+FileHeader:
+  Class:   ELFCLASS32
+  Data:    ELFDATA2LSB
+  Type:    ET_EXEC
+  Machine: EM_386
+  Entry:   0
+Sections:
+  - Name:    .text
+    Type:    SHT_PROGBITS
+    Flags:   [ SHF_ALLOC, SHF_EXECINSTR ]
+    Address: 0
+    Content: B80100C3
+  - Name:  .rel.text
+    Type:  SHT_REL
+    Info:  .text
+    Relocations:
+      - Offset: 0x2
+        Type:   R_386_SEG16
+
+#--- mz.yaml
+--- !ELF
+FileHeader:
+  Class:   ELFCLASS32
+  Data:    ELFDATA2LSB
+  Type:    ET_EXEC
+  Machine: EM_386
+  Entry:   0
+Sections:
+  - Name:    .text
+    Type:    SHT_PROGBITS
+    Flags:   [ SHF_ALLOC, SHF_EXECINSTR ]
+    Address: 0
+    Content: B80100C3
+
+#--- mz-bss.yaml
+--- !ELF
+FileHeader:
+  Class:   ELFCLASS32
+  Data:    ELFDATA2LSB
+  Type:    ET_EXEC
+  Machine: EM_386
+  Entry:   0
+Sections:
+  - Name:    .text
+    Type:    SHT_PROGBITS
+    Flags:   [ SHF_ALLOC, SHF_EXECINSTR ]
+    Address: 0
+    Content: B80100C3
+  - Name:    .bss
+    Type:    SHT_NOBITS
+    Flags:   [ SHF_ALLOC, SHF_WRITE ]
+    Address: 4
+    Size:    32
+
+#--- com-overflow.yaml
+--- !ELF
+FileHeader:
+  Class:   ELFCLASS32
+  Data:    ELFDATA2LSB
+  Type:    ET_EXEC
+  Machine: EM_386
+  Entry:   0x100
+Sections:
+  - Name:    .text
+    Type:    SHT_PROGBITS
+    Flags:   [ SHF_ALLOC, SHF_EXECINSTR ]
+    Address: 0x100
+    Content: C3
+  - Name:    .bss
+    Type:    SHT_NOBITS
+    Flags:   [ SHF_ALLOC, SHF_WRITE ]
+    Address: 0xffff
+    Size:    2
+
+#--- com-stack-edge.yaml
+--- !ELF
+FileHeader:
+  Class:   ELFCLASS32
+  Data:    ELFDATA2LSB
+  Type:    ET_EXEC
+  Machine: EM_386
+  Entry:   0x100
+Sections:
+  - Name:    .text
+    Type:    SHT_PROGBITS
+    Flags:   [ SHF_ALLOC, SHF_EXECINSTR ]
+    Address: 0x100
+    Content: C3
+  - Name:    .bss
+    Type:    SHT_NOBITS
+    Flags:   [ SHF_ALLOC, SHF_WRITE ]
+    Address: 0xefff
+    Size:    1
+
+#--- com-stack-overflow.yaml
+--- !ELF
+FileHeader:
+  Class:   ELFCLASS32
+  Data:    ELFDATA2LSB
+  Type:    ET_EXEC
+  Machine: EM_386
+  Entry:   0x100
+Sections:
+  - Name:    .text
+    Type:    SHT_PROGBITS
+    Flags:   [ SHF_ALLOC, SHF_EXECINSTR ]
+    Address: 0x100
+    Content: C3
+  - Name:    .bss
+    Type:    SHT_NOBITS
+    Flags:   [ SHF_ALLOC, SHF_WRITE ]
+    Address: 0xf000
+    Size:    1
+
+#--- com-bss-reloc.yaml
+--- !ELF
+FileHeader:
+  Class:   ELFCLASS32
+  Data:    ELFDATA2LSB
+  Type:    ET_EXEC
+  Machine: EM_386
+  Entry:   0x100
+Sections:
+  - Name:    .text
+    Type:    SHT_PROGBITS
+    Flags:   [ SHF_ALLOC, SHF_EXECINSTR ]
+    Address: 0x100
+    Content: C3
+  - Name:    .bss
+    Type:    SHT_NOBITS
+    Flags:   [ SHF_ALLOC, SHF_WRITE ]
+    Address: 0x200
+    Size:    2
+  - Name:    .rel.bss
+    Type:    SHT_REL
+    Info:    .bss
+    Relocations:
+      - Offset: 0x200
+        Type:   R_386_SEG16
+
+#--- com-data-entry.yaml
+--- !ELF
+FileHeader:
+  Class:   ELFCLASS32
+  Data:    ELFDATA2LSB
+  Type:    ET_EXEC
+  Machine: EM_386
+  Entry:   0x100
+Sections:
+  - Name:    .data
+    Type:    SHT_PROGBITS
+    Flags:   [ SHF_ALLOC, SHF_WRITE ]
+    Address: 0x100
+    Content: C3
+
+#--- com-invalid-reloc.yaml
+--- !ELF
+FileHeader:
+  Class:   ELFCLASS32
+  Data:    ELFDATA2LSB
+  Type:    ET_EXEC
+  Machine: EM_386
+  Entry:   0x100
+Sections:
+  - Name:    .text
+    Type:    SHT_PROGBITS
+    Flags:   [ SHF_ALLOC, SHF_EXECINSTR ]
+    Address: 0x100
+    Content: C3
+  - Name:    .bss
+    Type:    SHT_NOBITS
+    Flags:   [ SHF_ALLOC, SHF_WRITE ]
+    Address: 0x200
+    Size:    2
+  - Name:    .rel.bss
+    Type:    SHT_REL
+    Info:    9999
+    Relocations:
+      - Offset: 0x200
+        Type:   R_386_SEG16

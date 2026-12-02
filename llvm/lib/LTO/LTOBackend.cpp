@@ -21,6 +21,7 @@
 #include "llvm/Bitcode/BitcodeReader.h"
 #include "llvm/Bitcode/BitcodeWriter.h"
 #include "llvm/CGData/CodeGenData.h"
+#include "llvm/IR/IA16ABI.h"
 #include "llvm/IR/LLVMRemarkStreamer.h"
 #include "llvm/IR/LegacyPassManager.h"
 #include "llvm/IR/PassManager.h"
@@ -241,11 +242,38 @@ createTargetMachine(const Config &Conf, const Target *TheTarget, Module &M) {
   else
     CodeModel = M.getCodeModel();
 
+  if (StringRef E = validateIA16ProtectedHugeIR(M); !E.empty())
+    report_fatal_error(E);
   TargetOptions TargetOpts = Conf.Options;
   if (TargetOpts.MCOptions.ABIName.empty()) {
     TargetOpts.MCOptions.ABIName = M.getTargetABIFromMD();
   }
   TargetOpts.MCOptions.LibraryOptions = &M.getContext().getLibraryOptions();
+
+  if (TheTriple.getArch() == Triple::ia16) {
+    StringRef ModuleABI = M.getTargetABIFromMD();
+    StringRef ResolvedABI = TargetOpts.MCOptions.ABIName.empty()
+                                ? ModuleABI
+                                : StringRef(TargetOpts.MCOptions.ABIName);
+    const auto *LegacyModel =
+        dyn_cast_or_null<MDString>((M).getModuleFlag("ia16-memory-model"));
+    if (!ModuleABI.empty() && TargetOpts.MCOptions.ABIName != ModuleABI)
+      report_fatal_error(
+          "IA-16 LTO target-abi option differs from module flag");
+    if (LegacyModel &&
+        ((!ResolvedABI.empty() &&
+          LegacyModel->getString() !=
+              (ResolvedABI == "huge-pm" ? "huge" : ResolvedABI)) ||
+         (ModuleABI.empty() && (LegacyModel->getString() == "compact" ||
+                                LegacyModel->getString() == "large")))) {
+      report_fatal_error(
+          "legacy or conflicting IA-16 far-data ABI requires IR re-emission");
+    }
+    if (M.getDataLayout().getStringRepresentation() !=
+        TheTriple.computeDataLayout(TargetOpts.MCOptions.ABIName))
+      report_fatal_error(
+          "IA-16 LTO input data layout does not match its memory-model ABI");
+  }
 
   std::unique_ptr<TargetMachine> TM(TheTarget->createTargetMachine(
       TheTriple, Conf.CPU, Features.getString(), TargetOpts, RelocModel,
@@ -568,6 +596,17 @@ static void splitCodeGen(const Config &C, TargetMachine *TM,
 
 static Expected<const Target *> initAndLookupTarget(const Config &C,
                                                     Module &Mod) {
+  // Distributed backends may read the original bitcode in another process.
+  // Validate the original identity before changing the module triple here.
+  StringRef RuntimeIdentity;
+  if (StringRef E = validateIA16RuntimeIdentity(Mod, RuntimeIdentity);
+      !E.empty())
+    return createStringError(inconvertibleErrorCode(), E);
+  if (!RuntimeIdentity.empty() && !C.OverrideTriple.empty() &&
+      Triple(C.OverrideTriple).getArch() != Triple::ia16)
+    return createStringError(
+        inconvertibleErrorCode(),
+        "cannot override an IA-16 PMTEST runtime with a different target");
   if (!C.OverrideTriple.empty())
     Mod.setTargetTriple(Triple(C.OverrideTriple));
   else if (Mod.getTargetTriple().empty())

@@ -28,9 +28,11 @@
 #include "llvm/CodeGen/TargetPassConfig.h"
 #include "llvm/CodeGen/TargetSubtargetInfo.h"
 #include "llvm/IR/AutoUpgrade.h"
+#include "llvm/IR/Constants.h"
 #include "llvm/IR/DataLayout.h"
 #include "llvm/IR/DiagnosticInfo.h"
 #include "llvm/IR/DiagnosticPrinter.h"
+#include "llvm/IR/IA16ABI.h"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/LLVMRemarkStreamer.h"
 #include "llvm/IR/LegacyPassManager.h"
@@ -629,8 +631,11 @@ static int compileModule(char **argv, SmallVectorImpl<PassPlugin> &PluginList,
     return 0;
   }
 
+  std::string IA16InputTriple, IA16InputLayout;
   auto SetDataLayout = [&](StringRef DataLayoutTargetTriple,
                            StringRef OldDLStr) -> std::optional<std::string> {
+    IA16InputTriple = DataLayoutTargetTriple.str();
+    IA16InputLayout = OldDLStr.str();
     // If we are supposed to override the target triple, do so now.
     std::string IRTargetTriple = DataLayoutTargetTriple.str();
     if (!TargetTriple.empty())
@@ -659,6 +664,10 @@ static int compileModule(char **argv, SmallVectorImpl<PassPlugin> &PluginList,
     // Set PGO options based on command line flags
     setPGOOptions(*Target);
 
+    // IA-16 must preserve the parser-visible G address space until the module
+    // target-abi flag is available. The immutable target is rebuilt below.
+    if (TheTriple.getArch() == Triple::ia16 && !OldDLStr.empty())
+      return OldDLStr.str();
     return TheTriple.computeDataLayout(Options.MCOptions.getABIName());
   };
   if (InputLanguage == "mir" ||
@@ -676,7 +685,82 @@ static int compileModule(char **argv, SmallVectorImpl<PassPlugin> &PluginList,
     return 1;
   }
 
+  if (StringRef E = validateIA16ProtectedHugeIR(*M); !E.empty()) {
+    WithColor::error(errs(), argv[0]) << E << "\n";
+    return 1;
+  }
+  if (isIA16ProtectedHuge(*M) &&
+      (Triple(IA16InputTriple).getArch() != Triple::ia16 ||
+       IA16InputLayout !=
+           Triple(IA16InputTriple).computeDataLayout("huge-pm") ||
+       (!TargetTriple.empty() && Triple::normalize(TargetTriple) !=
+                                     Triple::normalize(IA16InputTriple)))) {
+    WithColor::error(errs(), argv[0])
+        << "protected huge requires an explicit compatible input triple and "
+           "data layout; overrides cannot repair it\n";
+    return 1;
+  }
   M->setTargetTriple(TheTriple);
+
+  if (TheTriple.getArch() == Triple::ia16) {
+    if (StringRef E = validateIA16ProtectedHugeIR(*M); !E.empty()) {
+      WithColor::error(errs(), argv[0]) << E << "\n";
+      return 1;
+    }
+    StringRef ModuleABI = M->getTargetABIFromMD();
+    StringRef ResolvedABI = Options.MCOptions.ABIName.empty()
+                                ? ModuleABI
+                                : StringRef(Options.MCOptions.ABIName);
+    const auto *LegacyModel =
+        dyn_cast_or_null<MDString>((*M).getModuleFlag("ia16-memory-model"));
+    if (!Options.MCOptions.ABIName.empty() && !ModuleABI.empty() &&
+        Options.MCOptions.ABIName != ModuleABI) {
+      WithColor::error(errs(), argv[0])
+          << "IA-16 target-abi option differs from module flag\n";
+      return 1;
+    }
+    if (LegacyModel &&
+        ((!ResolvedABI.empty() &&
+          LegacyModel->getString() !=
+              (ResolvedABI == "huge-pm" ? "huge" : ResolvedABI)) ||
+         (ModuleABI.empty() && (LegacyModel->getString() == "compact" ||
+                                LegacyModel->getString() == "large")))) {
+      WithColor::error(errs(), argv[0])
+          << "legacy or conflicting IA-16 far-data ABI requires IR "
+             "re-emission\n";
+      return 1;
+    }
+    if (M->getModuleFlag("target-abi") ||
+        M->getModuleFlag("ia16-memory-model")) {
+      const auto *Version = mdconst::dyn_extract_or_null<ConstantInt>(
+          M->getModuleFlag("ia16-abi-version"));
+      if (!Version || Version->getBitWidth() != 32 ||
+          Version->getZExtValue() !=
+              (isIA16ProtectedHuge(*M) ? 0x000600 : 0x000500)) {
+        WithColor::error(errs(), argv[0])
+            << "IA-16 model-tagged IR requires ia16-abi-version 0.5; re-emit "
+               "IR\n";
+        return 1;
+      }
+    }
+    if (Options.MCOptions.ABIName.empty())
+      Options.MCOptions.ABIName = ModuleABI.str();
+    if (M->getDataLayout().getStringRepresentation() !=
+        TheTriple.computeDataLayout(Options.MCOptions.ABIName)) {
+      WithColor::error(errs(), argv[0])
+          << "IA-16 input data layout does not match its memory-model ABI\n";
+      return 1;
+    }
+    Target.reset(
+        TheTarget->createTargetMachine(TheTriple, CPUStr, FeaturesStr, Options,
+                                       RM, CM ? CM : M->getCodeModel(), OLvl));
+    if (!Target) {
+      WithColor::error(errs(), argv[0])
+          << "could not allocate target machine\n";
+      return 1;
+    }
+    setPGOOptions(*Target);
+  }
 
   std::optional<CodeModel::Model> CM_IR = M->getCodeModel();
   if (!CM && CM_IR)

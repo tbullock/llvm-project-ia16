@@ -1520,6 +1520,10 @@ TargetLibraryInfo TargetLibraryAnalysis::run(const Function &F,
 }
 
 unsigned TargetLibraryInfoImpl::getSizeTSize(const Module &M) const {
+  // IA-16 ABI v0.4 has 32-bit size_t while near/far GEP indices remain 16-bit.
+  if (Triple(M.getTargetTriple()).getArch() == Triple::ia16)
+    return 32;
+
   // There is really no guarantee that sizeof(size_t) is equal to the index
   // size of the default address space. If that isn't true then it should be
   // possible to derive the SizeTTy from the target triple here instead and do

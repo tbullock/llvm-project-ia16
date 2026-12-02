@@ -11,7 +11,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "X86MCTargetDesc.h"
-#include "TargetInfo/X86TargetInfo.h"
+#include "Shared/X86Registration.h"
 #include "X86ATTInstPrinter.h"
 #include "X86BaseInfo.h"
 #include "X86IntelInstPrinter.h"
@@ -32,6 +32,7 @@
 #include "llvm/Option/LibraryOptions.h"
 #include "llvm/Support/ErrorHandling.h"
 #include "llvm/TargetParser/Host.h"
+#include "llvm/TargetParser/IA16TargetParser.h"
 #include "llvm/TargetParser/Triple.h"
 
 using namespace llvm;
@@ -56,10 +57,11 @@ std::string X86_MC::ParseX86Triple(const Triple &TT) {
   // explicitly.
   if (TT.isX86_64())
     FS = "+64bit-mode,-32bit-mode,-16bit-mode,+sse2";
-  else if (TT.getEnvironment() != Triple::CODE16)
-    FS = "-64bit-mode,+32bit-mode,-16bit-mode";
-  else
+  else if (TT.getArch() == Triple::ia16 ||
+           TT.getEnvironment() == Triple::CODE16)
     FS = "-64bit-mode,-32bit-mode,+16bit-mode";
+  else
+    FS = "-64bit-mode,+32bit-mode,-16bit-mode";
 
   if (TT.isX32())
     FS += ",+x32";
@@ -68,6 +70,9 @@ std::string X86_MC::ParseX86Triple(const Triple &TT) {
 }
 
 unsigned X86_MC::getDwarfRegFlavour(const Triple &TT, bool isEH) {
+  if (TT.getArch() == Triple::ia16)
+    return DWARFFlavour::IA16;
+
   if (TT.isX86_64())
     return DWARFFlavour::X86_64;
 
@@ -468,7 +473,7 @@ MCSubtargetInfo *X86_MC::createX86MCSubtargetInfo(const Triple &TT,
     ArchFS = (Twine(ArchFS) + "," + FS).str();
 
   if (CPU.empty())
-    CPU = "generic";
+    CPU = TT.getArch() == Triple::ia16 ? IA16::getDefaultCPU() : "generic";
 
   return createX86MCSubtargetInfoImpl(TT, CPU, /*TuneCPU*/ CPU, ArchFS);
 }
@@ -480,8 +485,9 @@ static MCInstrInfo *createX86MCInstrInfo() {
 }
 
 static MCRegisterInfo *createX86MCRegisterInfo(const Triple &TT) {
-  unsigned RA = TT.isX86_64() ? X86::RIP  // Should have dwarf #16.
-                              : X86::EIP; // Should have dwarf #8.
+  unsigned RA = TT.isX86_64()                  ? X86::RIP
+                : TT.getArch() == Triple::ia16 ? X86::IP
+                                               : X86::EIP;
 
   MCRegisterInfo *X = new MCRegisterInfo();
   InitX86MCRegisterInfo(X, RA, X86_MC::getDwarfRegFlavour(TT, false),
@@ -550,16 +556,17 @@ static MCAsmInfo *createX86MCAsmInfo(const MCRegisterInfo &MRI,
 
   // Initialize initial frame state.
   // Calculate amount of bytes used for return address storing
-  int stackGrowth = is64Bit ? -8 : -4;
+  bool IsIA16 = TheTriple.getArch() == Triple::ia16;
+  int stackGrowth = IsIA16 ? -2 : is64Bit ? -8 : -4;
 
   // Initial state of the frame pointer is esp+stackGrowth.
-  unsigned StackPtr = is64Bit ? X86::RSP : X86::ESP;
+  unsigned StackPtr = IsIA16 ? X86::SP : is64Bit ? X86::RSP : X86::ESP;
   MCCFIInstruction Inst = MCCFIInstruction::cfiDefCfa(
       nullptr, MRI.getDwarfRegNum(StackPtr, true), -stackGrowth);
   MAI->addInitialFrameState(Inst);
 
   // Add return address to move list
-  unsigned InstPtr = is64Bit ? X86::RIP : X86::EIP;
+  unsigned InstPtr = IsIA16 ? X86::IP : is64Bit ? X86::RIP : X86::EIP;
   MCCFIInstruction Inst2 = MCCFIInstruction::createOffset(
       nullptr, MRI.getDwarfRegNum(InstPtr, true), stackGrowth);
   MAI->addInitialFrameState(Inst2);
@@ -573,9 +580,9 @@ static MCInstPrinter *createX86MCInstPrinter(const Triple &T,
                                              const MCInstrInfo &MII,
                                              const MCRegisterInfo &MRI) {
   if (SyntaxVariant == 0)
-    return new X86ATTInstPrinter(MAI, MII, MRI);
+    return new X86ATTInstPrinter(MAI, MII, MRI, T.getArch() == Triple::ia16);
   if (SyntaxVariant == 1)
-    return new X86IntelInstPrinter(MAI, MII, MRI);
+    return new X86IntelInstPrinter(MAI, MII, MRI, T.getArch() == Triple::ia16);
   return nullptr;
 }
 
@@ -589,12 +596,20 @@ namespace llvm {
 namespace X86_MC {
 
 class X86MCInstrAnalysis : public MCInstrAnalysis {
+  const bool IsIA16;
+  std::optional<uint64_t> CodeSegmentBase;
   X86MCInstrAnalysis(const X86MCInstrAnalysis &) = delete;
   X86MCInstrAnalysis &operator=(const X86MCInstrAnalysis &) = delete;
   ~X86MCInstrAnalysis() override = default;
 
 public:
-  X86MCInstrAnalysis(const MCInstrInfo *MCII) : MCInstrAnalysis(MCII) {}
+  X86MCInstrAnalysis(const MCInstrInfo *MCII, bool IsIA16 = false)
+      : MCInstrAnalysis(MCII), IsIA16(IsIA16) {}
+
+  void setCodeSegmentBase(std::optional<uint64_t> Base) override {
+    if (IsIA16)
+      CodeSegmentBase = Base;
+  }
 
 #define GET_STIPREDICATE_DECLS_FOR_MC_ANALYSIS
 #include "X86GenSubtargetInfo.inc"
@@ -735,9 +750,16 @@ bool X86MCInstrAnalysis::evaluateBranch(const MCInst &Inst, uint64_t Addr,
                                         uint64_t Size, uint64_t &Target) const {
   if (Inst.getNumOperands() == 0 ||
       Info->get(Inst.getOpcode()).operands()[0].OperandType !=
-          MCOI::OPERAND_PCREL)
+          MCOI::OPERAND_PCREL ||
+      (IsIA16 && !Inst.getOperand(0).isImm()))
     return false;
   Target = Addr + Size + Inst.getOperand(0).getImm();
+  // The shared decoder can describe post-286 operand-size overrides, but
+  // those are not IA16 near-offset operations. Preserve their linear display.
+  uint64_t ImmKind = Info->get(Inst.getOpcode()).TSFlags & X86II::ImmMask;
+  if (CodeSegmentBase &&
+      (ImmKind == X86II::Imm8PCRel || ImmKind == X86II::Imm16PCRel))
+    Target = *CodeSegmentBase + uint16_t(Target - *CodeSegmentBase);
   return true;
 }
 
@@ -796,6 +818,10 @@ static MCInstrAnalysis *createX86MCInstrAnalysis(const MCInstrInfo *Info) {
   return new X86_MC::X86MCInstrAnalysis(Info);
 }
 
+static MCInstrAnalysis *createIA16MCInstrAnalysis(const MCInstrInfo *Info) {
+  return new X86_MC::X86MCInstrAnalysis(Info, true);
+}
+
 static MCLFIRewriter *
 createX86MCLFIRewriter(MCContext &Ctx,
                        std::unique_ptr<MCRegisterInfo> &&RegInfo,
@@ -804,57 +830,52 @@ createX86MCLFIRewriter(MCContext &Ctx,
                                    std::move(InstInfo));
 }
 
-// Force static initialization.
-extern "C" LLVM_C_ABI void LLVMInitializeX86TargetMC() {
+void llvm::registerX86TargetMC(Target &T, bool Is64Bit, bool IsIA16) {
   static opt::RegisterLibraryOptions<X86MCOptions> O;
-  for (Target *T : {&getTheX86_32Target(), &getTheX86_64Target()}) {
-    // Register the MC asm info.
-    RegisterMCAsmInfoFn X(*T, createX86MCAsmInfo);
 
-    // Register the MC instruction info.
-    TargetRegistry::RegisterMCInstrInfo(*T, createX86MCInstrInfo);
+  // Register the MC asm info.
+  RegisterMCAsmInfoFn X(T, createX86MCAsmInfo);
 
-    // Register the MC register info.
-    TargetRegistry::RegisterMCRegInfo(*T, createX86MCRegisterInfo);
+  // Register the MC instruction info.
+  TargetRegistry::RegisterMCInstrInfo(T, createX86MCInstrInfo);
 
-    // Register the MC subtarget info.
-    TargetRegistry::RegisterMCSubtargetInfo(*T,
-                                            X86_MC::createX86MCSubtargetInfo);
+  // Register the MC register info.
+  TargetRegistry::RegisterMCRegInfo(T, createX86MCRegisterInfo);
 
-    // Register the MC instruction analyzer.
-    TargetRegistry::RegisterMCInstrAnalysis(*T, createX86MCInstrAnalysis);
+  // Register the MC subtarget info.
+  TargetRegistry::RegisterMCSubtargetInfo(T, X86_MC::createX86MCSubtargetInfo);
 
-    // Register the code emitter.
-    TargetRegistry::RegisterMCCodeEmitter(*T, createX86MCCodeEmitter);
+  // Register the MC instruction analyzer.
+  TargetRegistry::RegisterMCInstrAnalysis(T, IsIA16 ? createIA16MCInstrAnalysis
+                                                    : createX86MCInstrAnalysis);
 
-    // Register the LFI rewriter.
-    TargetRegistry::RegisterMCLFIRewriter(*T, createX86MCLFIRewriter);
+  // Register the code emitter.
+  TargetRegistry::RegisterMCCodeEmitter(T, createX86MCCodeEmitter);
 
-    // Register the obj target streamer.
-    TargetRegistry::RegisterObjectTargetStreamer(*T,
-                                                 createX86ObjectTargetStreamer);
+  // Register the LFI rewriter.
+  if (!IsIA16)
+    TargetRegistry::RegisterMCLFIRewriter(T, createX86MCLFIRewriter);
 
-    // Register the asm target streamer.
-    TargetRegistry::RegisterAsmTargetStreamer(*T, createX86AsmTargetStreamer);
+  // Register the obj target streamer.
+  TargetRegistry::RegisterObjectTargetStreamer(T,
+                                               createX86ObjectTargetStreamer);
 
-    // Register the null streamer.
-    TargetRegistry::RegisterNullTargetStreamer(*T, createX86NullTargetStreamer);
+  // Register the asm target streamer.
+  TargetRegistry::RegisterAsmTargetStreamer(T, createX86AsmTargetStreamer);
 
-    TargetRegistry::RegisterCOFFStreamer(*T, createX86WinCOFFStreamer);
-    TargetRegistry::RegisterELFStreamer(*T, createX86ELFStreamer);
+  // Register the null streamer.
+  TargetRegistry::RegisterNullTargetStreamer(T, createX86NullTargetStreamer);
 
-    // Register the MCInstPrinter.
-    TargetRegistry::RegisterMCInstPrinter(*T, createX86MCInstPrinter);
+  TargetRegistry::RegisterCOFFStreamer(T, createX86WinCOFFStreamer);
+  TargetRegistry::RegisterELFStreamer(T, createX86ELFStreamer);
 
-    // Register the MC relocation info.
-    TargetRegistry::RegisterMCRelocationInfo(*T, createX86MCRelocationInfo);
-  }
+  // Register the MCInstPrinter.
+  TargetRegistry::RegisterMCInstPrinter(T, createX86MCInstPrinter);
 
-  // Register the asm backend.
-  TargetRegistry::RegisterMCAsmBackend(getTheX86_32Target(),
-                                       createX86_32AsmBackend);
-  TargetRegistry::RegisterMCAsmBackend(getTheX86_64Target(),
-                                       createX86_64AsmBackend);
+  // Register the MC relocation info.
+  TargetRegistry::RegisterMCRelocationInfo(T, createX86MCRelocationInfo);
+  TargetRegistry::RegisterMCAsmBackend(T, Is64Bit ? createX86_64AsmBackend
+                                                  : createX86_32AsmBackend);
 }
 
 MCRegister llvm::getX86SubSuperRegister(MCRegister Reg, unsigned Size,

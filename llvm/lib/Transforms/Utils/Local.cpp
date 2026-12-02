@@ -1725,9 +1725,23 @@ void llvm::ConvertDebugDeclareToDebugValue(DbgVariableRecord *DVR,
   // The former is adding 2 to the address of the variable, whereas the latter
   // is adding 2 to the value of the variable. As such, we insist on just a
   // deref expression.
-  bool CanConvert =
-      DIExpr->isDeref() || (!DIExpr->startsWithDeref() &&
-                            valueCoversEntireFragment(DV->getType(), DVR));
+  // A sized load of a saved pointer can also describe an indirect variable.
+  // Promotion has already performed this load, so the new dbg.value describes
+  // the object at that pointer, rather than loading bytes from the object.
+  auto Elements = DIExpr->getSingleLocationExpressionElements();
+  bool StartsWithSizedDeref = Elements && !Elements->empty() &&
+                              Elements->front() == dwarf::DW_OP_deref_size;
+  bool IsStoredPointerDeref =
+      StartsWithSizedDeref && Elements->size() == 2 &&
+      DV->getType()->isPointerTy() && Elements->back() != 0 &&
+      Elements->back() ==
+          SI->getModule()->getDataLayout().getPointerTypeSize(DV->getType());
+  if (IsStoredPointerDeref)
+    DIExpr = DIExpression::get(DIExpr->getContext(), {dwarf::DW_OP_deref});
+
+  bool CanConvert = DIExpr->isDeref() ||
+                    (!DIExpr->startsWithDeref() && !StartsWithSizedDeref &&
+                     valueCoversEntireFragment(DV->getType(), DVR));
   if (CanConvert) {
     insertDbgValueOrDbgVariableRecord(Builder, DV, DIVar, DIExpr, NewLoc,
                                       SI->getIterator());

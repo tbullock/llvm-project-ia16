@@ -25,6 +25,7 @@
 #include "llvm/Config/llvm-config.h"
 #include "llvm/IR/DataLayout.h"
 #include "llvm/IR/DebugInfo.h"
+#include "llvm/IR/IA16ABI.h"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/LLVMRemarkStreamer.h"
 #include "llvm/IR/LegacyPassManager.h"
@@ -577,9 +578,13 @@ optMain(int argc, char **argv,
   StringRef ABIName =
       mc::getABIName(Context.getLibraryOptions()); // FIXME: Handle module flag.
 
+  // Retain original identity before command-line overrides can erase it.
+  std::string IA16InputTriple, IA16InputLayout;
   // Load the input module...
   auto SetDataLayout = [&](StringRef IRTriple,
                            StringRef IRLayout) -> std::optional<std::string> {
+    IA16InputTriple = IRTriple.str();
+    IA16InputLayout = IRLayout.str();
     // Data layout specified on the command line has the highest priority.
     if (!ClDataLayout.empty())
       return ClDataLayout;
@@ -624,6 +629,27 @@ optMain(int argc, char **argv,
     return 1;
   }
 
+  if (isIA16ProtectedHuge(*M) &&
+      (Triple(IA16InputTriple).getArch() != Triple::ia16 ||
+       IA16InputLayout !=
+           Triple(IA16InputTriple).computeDataLayout("huge-pm") ||
+       (!TargetTriple.empty() && Triple::normalize(TargetTriple) !=
+                                     Triple::normalize(IA16InputTriple)) ||
+       (!ClDataLayout.empty() && ClDataLayout != IA16InputLayout))) {
+    errs() << argv[0]
+           << ": protected huge requires an explicit compatible input triple "
+              "and data layout; overrides cannot repair it\n";
+    return 1;
+  }
+  if (StringRef E = validateIA16ProtectedHugeIR(*M); !E.empty()) {
+    errs() << argv[0] << ": " << E << "\n";
+    return 1;
+  }
+  if (isIA16ProtectedHuge(*M) && StripNamedMetadata) {
+    errs() << argv[0]
+           << ": protected huge ABI identity metadata cannot be stripped\n";
+    return 1;
+  }
   // Strip debug info before running the verifier.
   if (StripDebug)
     StripDebugInfo(*M);
@@ -639,6 +665,16 @@ optMain(int argc, char **argv,
   // If we are supposed to override the target triple, do so now.
   if (!TargetTriple.empty())
     M->setTargetTriple(Triple(Triple::normalize(TargetTriple)));
+
+  if (StringRef E = validateIA16ProtectedHugeIR(*M); !E.empty()) {
+    errs() << argv[0] << ": " << E << "\n";
+    return 1;
+  }
+  if (M->getTargetTriple().getArch() == Triple::ia16 &&
+      isIA16ProtectedHuge(*M) && !ABIName.empty() && ABIName != "huge-pm") {
+    errs() << argv[0] << ": IA-16 target-abi option differs from module flag\n";
+    return 1;
+  }
 
   // Immediately run the verifier to catch any problems before starting up the
   // pass pipelines.  Otherwise we can crash on broken code during
@@ -725,6 +761,20 @@ optMain(int argc, char **argv,
     errs() << argv[0] << ": unrecognized architecture '"
            << ModuleTriple.getArchName() << "' provided.\n";
     return 1;
+  }
+
+  if (ModuleTriple.getArch() == Triple::ia16 && isIA16ProtectedHuge(*M)) {
+    std::string Error;
+    const Target *T = TargetRegistry::lookupTarget(ModuleTriple, Error);
+    if (!T) {
+      errs() << Error << "\n";
+      return 1;
+    }
+    auto Options = codegen::InitTargetOptionsFromCodeGenFlags(ModuleTriple);
+    Options.MCOptions.ABIName = "huge-pm";
+    TM.reset(T->createTargetMachine(ModuleTriple, CPUStr, FeaturesStr, Options,
+                                    codegen::getExplicitRelocModel(),
+                                    M->getCodeModel(), GetCodeGenOptLevel()));
   }
 
   TargetOptions CodeGenFlagsOptions;

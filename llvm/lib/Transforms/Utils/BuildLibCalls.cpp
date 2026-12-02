@@ -1702,6 +1702,14 @@ static Value *emitLibCall(LibFunc TheLibFunc, Type *ReturnType,
   if (!isLibFuncEmittable(M, TLI, TheLibFunc))
     return nullptr;
 
+  // Libcall builders describe the default pointer ABI. A target may recognize
+  // a library call with other address spaces (e.g. IA-16 far data); do not
+  // manufacture an incompatible replacement or silently convert its pointers.
+  // Keep the original call when this builder cannot represent its operands.
+  for (unsigned I = 0; I != ParamTypes.size(); ++I)
+    if (Operands[I]->getType() != ParamTypes[I])
+      return nullptr;
+
   StringRef FuncName = TLI->getName(TheLibFunc);
   FunctionType *FuncType = FunctionType::get(ReturnType, ParamTypes, IsVaArgs);
   FunctionCallee Callee = getOrInsertLibFunc(M, *TLI, TheLibFunc, FuncType);

@@ -160,37 +160,36 @@ define i128 @bext_i128_vector(<2 x i64> %v0, i128 %idx, i128 %len) nounwind {
 ;
 ; SSE42-LABEL: bext_i128_vector:
 ; SSE42:       # %bb.0:
-; SSE42-NEXT:    pextrq $1, %xmm0, %rsi
 ; SSE42-NEXT:    movq %rdx, %rcx
 ; SSE42-NEXT:    movl $1, %r8d
-; SSE42-NEXT:    xorl %edx, %edx
-; SSE42-NEXT:    shldq %cl, %r8, %rdx
+; SSE42-NEXT:    xorl %esi, %esi
+; SSE42-NEXT:    shldq %cl, %r8, %rsi
+; SSE42-NEXT:    pextrq $1, %xmm0, %rdx
 ; SSE42-NEXT:    movq %xmm0, %rax
 ; SSE42-NEXT:    xorl %r9d, %r9d
 ; SSE42-NEXT:    shlq %cl, %r8
 ; SSE42-NEXT:    testb $64, %cl
-; SSE42-NEXT:    cmovneq %r8, %rdx
+; SSE42-NEXT:    cmovneq %r8, %rsi
 ; SSE42-NEXT:    cmovneq %r9, %r8
 ; SSE42-NEXT:    addq $-1, %r8
-; SSE42-NEXT:    adcq $-1, %rdx
+; SSE42-NEXT:    adcq $-1, %rsi
 ; SSE42-NEXT:    movl %edi, %ecx
-; SSE42-NEXT:    shrdq %cl, %rsi, %rax
-; SSE42-NEXT:    shrq %cl, %rsi
+; SSE42-NEXT:    shrdq %cl, %rdx, %rax
+; SSE42-NEXT:    shrq %cl, %rdx
 ; SSE42-NEXT:    testb $64, %dil
-; SSE42-NEXT:    cmovneq %rsi, %rax
-; SSE42-NEXT:    cmovneq %r9, %rsi
+; SSE42-NEXT:    cmovneq %rdx, %rax
+; SSE42-NEXT:    cmovneq %r9, %rdx
 ; SSE42-NEXT:    andq %r8, %rax
-; SSE42-NEXT:    andq %rdx, %rsi
-; SSE42-NEXT:    movq %rsi, %rdx
+; SSE42-NEXT:    andq %rsi, %rdx
 ; SSE42-NEXT:    retq
 ;
 ; AVX2-LABEL: bext_i128_vector:
 ; AVX2:       # %bb.0:
 ; AVX2-NEXT:    movq %rdx, %rcx
-; AVX2-NEXT:    vpextrq $1, %xmm0, %rdx
 ; AVX2-NEXT:    movl $1, %eax
 ; AVX2-NEXT:    xorl %esi, %esi
 ; AVX2-NEXT:    shldq %cl, %rax, %rsi
+; AVX2-NEXT:    vpextrq $1, %xmm0, %rdx
 ; AVX2-NEXT:    xorl %r8d, %r8d
 ; AVX2-NEXT:    shlxq %rcx, %rax, %r9
 ; AVX2-NEXT:    testb $64, %cl
@@ -212,10 +211,10 @@ define i128 @bext_i128_vector(<2 x i64> %v0, i128 %idx, i128 %len) nounwind {
 ; AVX512F-LABEL: bext_i128_vector:
 ; AVX512F:       # %bb.0:
 ; AVX512F-NEXT:    movq %rdx, %rcx
-; AVX512F-NEXT:    vpextrq $1, %xmm0, %rdx
 ; AVX512F-NEXT:    movl $1, %eax
 ; AVX512F-NEXT:    xorl %esi, %esi
 ; AVX512F-NEXT:    shldq %cl, %rax, %rsi
+; AVX512F-NEXT:    vpextrq $1, %xmm0, %rdx
 ; AVX512F-NEXT:    xorl %r8d, %r8d
 ; AVX512F-NEXT:    shlxq %rcx, %rax, %r9
 ; AVX512F-NEXT:    testb $64, %cl

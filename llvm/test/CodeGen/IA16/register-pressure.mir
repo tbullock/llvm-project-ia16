@@ -1,0 +1,133 @@
+# REQUIRES: ia16-registered-target
+# Instruction adjacency ignores CFI metadata; ordinary-frame-cfi.ll checks it.
+# RUN: llc -mtriple=ia16-unknown-none-elf -run-pass=greedy \
+# RUN:   -verify-machineinstrs -o - %s | FileCheck %s --check-prefix=GREEDY \
+# RUN:   --implicit-check-not="assigned-phys: '$sp'" \
+# RUN:   --implicit-check-not="assigned-phys: '$bp'"
+# RUN: llc -mtriple=ia16-unknown-none-elf -verify-machineinstrs -o - %s \
+# RUN:   | sed '/^[[:space:]]*\.cfi_/d' | FileCheck %s --check-prefix=ASM
+# RUN: llc -mtriple=ia16-unknown-none-elf -verify-machineinstrs \
+# RUN:   -filetype=obj -o %t.o %s
+# RUN: llvm-objdump -d --triple=ia16 %t.o \
+# RUN:   | FileCheck %s --check-prefix=OBJ
+
+# Seven non-rematerializable words interfere at once. IA-16 has six
+# allocatable word registers because BP and SP are reserved. The seventh word
+# must spill through a BP-relative frame without allocating either BP or SP.
+# Eight bytes interfere at once and must occupy all eight original byte
+# registers, including AH/BH/CH/DH.
+
+# GREEDY-LABEL: name: word_pressure
+# GREEDY-DAG: assigned-phys: '$ax'
+# GREEDY-DAG: assigned-phys: '$cx'
+# GREEDY-DAG: assigned-phys: '$dx'
+# GREEDY-DAG: assigned-phys: '$bx'
+# GREEDY-DAG: assigned-phys: '$si'
+# GREEDY-DAG: assigned-phys: '$di'
+# GREEDY: type: spill-slot
+# GREEDY: MOV16mr %stack.
+# GREEDY: MOV16rm %stack.
+# GREEDY-LABEL: name: byte_pressure
+# GREEDY-DAG: assigned-phys: '$al'
+# GREEDY-DAG: assigned-phys: '$cl'
+# GREEDY-DAG: assigned-phys: '$dl'
+# GREEDY-DAG: assigned-phys: '$bl'
+# GREEDY-DAG: assigned-phys: '$ah'
+# GREEDY-DAG: assigned-phys: '$ch'
+# GREEDY-DAG: assigned-phys: '$dh'
+# GREEDY-DAG: assigned-phys: '$bh'
+
+# ASM-LABEL: word_pressure:
+# ASM: pushw %bp
+# ASM-NEXT: movw %sp, %bp
+# ASM: subw ${{[0-9]+}}, %sp
+# ASM: movw %ax, -{{[0-9]+}}(%bp)
+# ASM: movw -{{[0-9]+}}(%bp), %ax
+# ASM: movw %bp, %sp
+# ASM-NEXT: popw %bp
+# ASM-NEXT: retw
+# ASM-LABEL: byte_pressure:
+# ASM-DAG: movb $1, %al
+# ASM-DAG: movb $2, %cl
+# ASM-DAG: movb $3, %dl
+# ASM-DAG: movb $4, %bl
+# ASM-DAG: movb $5, %ah
+# ASM-DAG: movb $6, %ch
+# ASM-DAG: movb $7, %dh
+# ASM-DAG: movb $8, %bh
+# ASM: retw
+
+# OBJ-LABEL: <byte_pressure>:
+# OBJ: movb $0x1, %al
+# OBJ: movb $0x2, %cl
+# OBJ: movb $0x3, %dl
+# OBJ: movb $0x4, %bl
+# OBJ: movb $0x5, %ah
+# OBJ: movb $0x6, %ch
+# OBJ: movb $0x7, %dh
+# OBJ: movb $0x8, %bh
+# OBJ: retw
+
+--- |
+  @w0 = external global i16
+  @w1 = external global i16
+  @w2 = external global i16
+  @w3 = external global i16
+  @w4 = external global i16
+  @w5 = external global i16
+  @w6 = external global i16
+  @g0 = external global i8
+  @g1 = external global i8
+  @g2 = external global i8
+  @g3 = external global i8
+  @g4 = external global i8
+  @g5 = external global i8
+  @g6 = external global i8
+  @g7 = external global i8
+  define void @word_pressure() { ret void }
+  define void @byte_pressure() { ret void }
+...
+---
+name: word_pressure
+tracksRegLiveness: true
+body: |
+  bb.0:
+    %0:ia16_gr16 = MOV16rm $noreg, 1, $noreg, @w0, $noreg
+    %1:ia16_gr16 = MOV16rm $noreg, 1, $noreg, @w1, $noreg
+    %2:ia16_gr16 = MOV16rm $noreg, 1, $noreg, @w2, $noreg
+    %3:ia16_gr16 = MOV16rm $noreg, 1, $noreg, @w3, $noreg
+    %4:ia16_gr16 = MOV16rm $noreg, 1, $noreg, @w4, $noreg
+    %5:ia16_gr16 = MOV16rm $noreg, 1, $noreg, @w5, $noreg
+    %6:ia16_gr16 = MOV16rm $noreg, 1, $noreg, @w6, $noreg
+    MOV16mr $noreg, 1, $noreg, @w0, $noreg, killed %0
+    MOV16mr $noreg, 1, $noreg, @w1, $noreg, killed %1
+    MOV16mr $noreg, 1, $noreg, @w2, $noreg, killed %2
+    MOV16mr $noreg, 1, $noreg, @w3, $noreg, killed %3
+    MOV16mr $noreg, 1, $noreg, @w4, $noreg, killed %4
+    MOV16mr $noreg, 1, $noreg, @w5, $noreg, killed %5
+    MOV16mr $noreg, 1, $noreg, @w6, $noreg, killed %6
+    RET16
+...
+---
+name: byte_pressure
+tracksRegLiveness: true
+body: |
+  bb.0:
+    %0:ia16_gr8 = MOV8ri 1
+    %1:ia16_gr8 = MOV8ri 2
+    %2:ia16_gr8 = MOV8ri 3
+    %3:ia16_gr8 = MOV8ri 4
+    %4:ia16_gr8 = MOV8ri 5
+    %5:ia16_gr8 = MOV8ri 6
+    %6:ia16_gr8 = MOV8ri 7
+    %7:ia16_gr8 = MOV8ri 8
+    MOV8mr $noreg, 1, $noreg, @g0, $noreg, killed %0
+    MOV8mr $noreg, 1, $noreg, @g1, $noreg, killed %1
+    MOV8mr $noreg, 1, $noreg, @g2, $noreg, killed %2
+    MOV8mr $noreg, 1, $noreg, @g3, $noreg, killed %3
+    MOV8mr $noreg, 1, $noreg, @g4, $noreg, killed %4
+    MOV8mr $noreg, 1, $noreg, @g5, $noreg, killed %5
+    MOV8mr $noreg, 1, $noreg, @g6, $noreg, killed %6
+    MOV8mr $noreg, 1, $noreg, @g7, $noreg, killed %7
+    RET16
+...

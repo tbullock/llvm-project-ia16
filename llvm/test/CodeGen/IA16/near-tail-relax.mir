@@ -1,0 +1,24 @@
+# REQUIRES: ia16-registered-target
+# RUN: llc -mtriple=ia16-unknown-none-elf -mcpu=i8086 -run-pass=branch-relaxation -verify-machineinstrs -simplify-mir -o - %s | FileCheck %s
+# RUN: llc -mtriple=ia16-unknown-none-elf -mcpu=i8086 -start-before=branch-relaxation -verify-machineinstrs -filetype=obj -o %t.o %s
+--- |
+  declare void @callee()
+  define void @long_tail_branch() { ret void }
+...
+---
+name: long_tail_branch
+tracksRegLiveness: true
+body: |
+  ; CHECK-LABEL: name: long_tail_branch
+  ; CHECK: JCC_1 %bb.1, 5, implicit $eflags
+  ; CHECK-NEXT: JMP_2 %bb.2
+  ; CHECK: IA16_TCRETURN @callee, implicit $sp
+  bb.0:
+    successors: %bb.2, %bb.1
+    JCC_1 %bb.2, 4, implicit undef $eflags
+  bb.1:
+    INLINEASM &".space 256", sideeffect attdialect
+    RET16
+  bb.2:
+    IA16_TCRETURN @callee, implicit $sp
+...

@@ -121,6 +121,8 @@ StringRef Triple::getArchTypeName(ArchType Kind) {
     return "riscv32be";
   case riscv64be:
     return "riscv64be";
+  case ia16:
+    return "ia16";
   case shave:
     return "shave";
   case sparc:
@@ -322,6 +324,8 @@ StringRef Triple::getArchTypePrefix(ArchType Kind) {
   case x86_64:
     return "x86";
 
+  case ia16:
+    return "ia16";
   case xcore:
     return "xcore";
 
@@ -503,6 +507,7 @@ Triple::ArchType Triple::getArchTypeForLLVMName(StringRef Name) {
       .Case("tcele64", tcele64)
       .Case("thumb", thumb)
       .Case("thumbeb", thumbeb)
+      .Case("ia16", ia16)
       .Case("x86", x86)
       .Case("i386", x86)
       .Case("x86-64", x86_64)
@@ -602,6 +607,7 @@ static Triple::ArchType parseARMArch(StringRef ArchName) {
 Triple::ArchType Triple::parseArch(StringRef ArchName) {
   auto AT =
       StringSwitch<Triple::ArchType>(ArchName)
+          .Case("ia16", Triple::ia16)
           .Cases({"i386", "i486", "i586", "i686"}, Triple::x86)
           // FIXME: Do we need to support these?
           .Cases({"i786", "i886", "i986"}, Triple::x86)
@@ -963,6 +969,7 @@ static Triple::ObjectFormatType getDefaultFormat(const Triple &T) {
   case Triple::aarch64_32:
   case Triple::arm:
   case Triple::thumb:
+  case Triple::ia16:
   case Triple::x86:
   case Triple::x86_64:
     switch (T.getOS()) {
@@ -1749,6 +1756,7 @@ unsigned Triple::getArchPointerBitWidth(llvm::Triple::ArchType Arch) {
     return 0;
 
   case llvm::Triple::avr:
+  case llvm::Triple::ia16:
   case llvm::Triple::msp430:
     return 16;
 
@@ -1864,6 +1872,10 @@ Triple Triple::get32BitArchVariant() const {
     T.setArch(UnknownArch);
     break;
 
+  case Triple::ia16:
+    T.setArch(Triple::x86);
+    break;
+
   case Triple::aarch64_32:
   case Triple::amdil:
   case Triple::arc:
@@ -1971,6 +1983,7 @@ Triple Triple::get64BitArchVariant() const {
   case Triple::UnknownArch:
   case Triple::arc:
   case Triple::avr:
+  case Triple::ia16:
   case Triple::csky:
   case Triple::dxil:
   case Triple::hexagon:
@@ -2097,6 +2110,7 @@ Triple Triple::getBigEndianArchVariant() const {
   case Triple::amdil64:
   case Triple::amdil:
   case Triple::avr:
+  case Triple::ia16:
   case Triple::dxil:
   case Triple::hexagon:
   case Triple::hsail64:
@@ -2266,6 +2280,7 @@ bool Triple::isLittleEndian() const {
   case Triple::tcele:
   case Triple::tcele64:
   case Triple::thumb:
+  case Triple::ia16:
   case Triple::ve:
   case Triple::wasm32:
   case Triple::wasm64:
@@ -2552,6 +2567,7 @@ ExceptionHandling Triple::getDefaultExceptionHandling() const {
   case Triple::arc:
   case Triple::csky:
   case Triple::hexagon:
+  case Triple::ia16:
   case Triple::lanai:
   case Triple::m68k:
   case Triple::msp430:

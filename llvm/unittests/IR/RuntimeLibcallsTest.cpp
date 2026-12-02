@@ -109,6 +109,31 @@ TEST(RuntimeLibcallsTest, DefaultRuntimeLibraries) {
       Info::getDefaultRuntimeLibraries(Triple("nvptx64-nvidia-cuda")).empty());
 }
 
+TEST(RuntimeLibcallsTest, IA16DefaultRuntime) {
+  for (const char *Target : {"ia16-unknown-none-elf", "ia16-pc-dos-elf"}) {
+    SCOPED_TRACE(Target);
+    EXPECT_EQ(LongDoubleFormat::IEEEdouble,
+              Triple(Target).getDefaultLongDoubleFormat());
+    RTLIB::RuntimeLibcallsInfo Info{Triple(Target)};
+    for (auto Impl :
+         {RTLIB::impl___divsi3, RTLIB::impl___udivsi3, RTLIB::impl___modsi3,
+          RTLIB::impl___umodsi3, RTLIB::impl___muldi3, RTLIB::impl___addsf3,
+          RTLIB::impl___adddf3, RTLIB::impl_memcpy,
+          RTLIB::impl___stack_chk_fail}) {
+      EXPECT_TRUE(Info.isAvailable(Impl));
+      EXPECT_EQ(Impl,
+                Info.getSupportedLibcallImpl(
+                    RTLIB::RuntimeLibcallsInfo::getLibcallImplName(Impl)));
+      EXPECT_EQ(CallingConv::C, Info.getLibcallImplCallingConv(Impl));
+    }
+    // IA-16 must not acquire another target's helper naming convention.
+    EXPECT_EQ(RTLIB::Unsupported, Info.getSupportedLibcallImpl("__aeabi_idiv"));
+    // IA-16 long double is binary64, not x87 extended or IEEE quad.
+    EXPECT_FALSE(Info.isAvailable(RTLIB::impl_sqrtl_f80));
+    EXPECT_FALSE(Info.isAvailable(RTLIB::impl_sqrtl_f128));
+  }
+}
+
 TEST(RuntimeLibcallsTest, LibcallForIntrinsic) {
   LLVMContext Ctx;
   using Info = RTLIB::RuntimeLibcallsInfo;

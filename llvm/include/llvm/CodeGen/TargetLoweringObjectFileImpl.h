@@ -38,6 +38,10 @@ class LLVM_ABI TargetLoweringObjectFileELF : public TargetLoweringObjectFile {
 
 protected:
   uint16_t PLTRelativeSpecifier = 0;
+  // Select a target storage domain while retaining normal ELF section policy.
+  MCSection *selectSectionForGlobal(const GlobalObject *GO, SectionKind Kind,
+                                    const TargetMachine &TM,
+                                    StringRef SectionPrefix) const;
   bool isLargeConstant(const DataLayout &DL, SectionKind Kind,
                        const Constant *C) const;
   MCSection *getSectionForConstantImpl(const DataLayout &DL, SectionKind Kind,

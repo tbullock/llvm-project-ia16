@@ -45,3 +45,30 @@ ELF_RELOC(R_386_TLS_DESC_CALL,  40)
 ELF_RELOC(R_386_TLS_DESC,       41)
 ELF_RELOC(R_386_IRELATIVE,      42)
 ELF_RELOC(R_386_GOT32X,         43)
+// 44 is reserved by the Intel386 psABI.
+ELF_RELOC(R_386_SEG16,          45)
+ELF_RELOC(R_386_SUB16,          46)
+ELF_RELOC(R_386_SUB32,          47)
+// 48 is R_386_SEGRELATIVE in binutils-ia16. It is deliberately not emitted
+// by the static-only IA-16 ABI.
+ELF_RELOC(R_386_HUGE8,          49)
+ELF_RELOC(R_386_OFF16,          50)
+ELF_RELOC(R_386_SEL16,          51)
+// Full-width real-mode data pointer REL fields, including their byte addends.
+ELF_RELOC(R_386_FAR32,          52)
+ELF_RELOC(R_386_HUGE32,         53)
+// Real-mode function addresses relative to the target output code segment.
+ELF_RELOC(R_386_CODEOFF16,       54)
+ELF_RELOC(R_386_CODESEG16,       55)
+// ABI 0.6 protected huge logical data and mandatory feature admission.
+ELF_RELOC(R_386_PHUGE32,        56)
+ELF_RELOC(R_386_PFAR32,         57)
+ELF_RELOC(R_386_PDATASEL16,     58)
+ELF_RELOC(R_386_PLINEARHI16,    59)
+ELF_RELOC(R_386_PHUGE_ABI,      60)
+ELF_RELOC(R_386_PLOW8,          61)
+ELF_RELOC(R_386_PLOW16,         62)
+// Protected AS4 function offset with a primary-code-bank placement constraint.
+ELF_RELOC(R_386_PCODE16,        63)
+// Zero-width primary-code-bank constraint at a protected near indirect call.
+ELF_RELOC(R_386_PCALL16,        64)

@@ -1,0 +1,39 @@
+# REQUIRES: ia16-registered-target
+# RUN: llc -mtriple=ia16-unknown-none-elf -run-pass=prolog-epilog \
+# RUN:   -verify-machineinstrs -o - %s | FileCheck %s
+
+# The frame policy belongs to MachineFrameInfo in LLVM 24. In particular, a
+# policy supplied by MIR must work even when the IR has no frame-pointer
+# attribute. A leaf without stack objects only needs BP for the "all" policy.
+
+--- |
+  define void @keep_frame() { ret void }
+  define void @omit_frame() { ret void }
+...
+---
+name: keep_frame
+tracksRegLiveness: true
+frameInfo:
+  framePointerPolicy: all
+body: |
+  ; CHECK-LABEL: name: keep_frame
+  ; CHECK: IA16_PUSH16r $bp
+  ; CHECK: $bp = MOV16rr $sp
+  ; CHECK: $bp = IA16_POP16r
+  ; CHECK: RET16
+  bb.0:
+    RET16
+...
+---
+name: omit_frame
+tracksRegLiveness: true
+frameInfo:
+  framePointerPolicy: none
+body: |
+  ; CHECK-LABEL: name: omit_frame
+  ; CHECK-NOT: IA16_PUSH16r
+  ; CHECK-NOT: IA16_POP16r
+  ; CHECK: RET16
+  bb.0:
+    RET16
+...

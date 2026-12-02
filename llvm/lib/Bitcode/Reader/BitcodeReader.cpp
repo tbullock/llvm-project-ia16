@@ -9055,6 +9055,47 @@ getEnableSplitLTOUnitAndUnifiedFlag(BitstreamCursor &Stream, unsigned ID) {
   llvm_unreachable("Exit infinite loop");
 }
 
+Expected<BitcodeModuleInfo> BitcodeModule::getModuleInfo() {
+  BitstreamCursor Stream(Buffer);
+  if (Error Err = Stream.JumpToBit(ModuleBit))
+    return std::move(Err);
+  if (Error Err = Stream.EnterSubBlock(bitc::MODULE_BLOCK_ID))
+    return std::move(Err);
+
+  BitcodeModuleInfo Info;
+  SmallVector<uint64_t, 64> Record;
+  while (true) {
+    BitstreamEntry Entry;
+    if (Error Err = Stream.advance().moveInto(Entry))
+      return std::move(Err);
+    switch (Entry.Kind) {
+    case BitstreamEntry::Error:
+      return error("Malformed block");
+    case BitstreamEntry::EndBlock:
+      return Info;
+    case BitstreamEntry::SubBlock:
+      if (Entry.ID == bitc::METADATA_BLOCK_ID)
+        Info.HasModuleMetadata = true;
+      if (Error Err = Stream.SkipBlock())
+        return std::move(Err);
+      break;
+    case BitstreamEntry::Record: {
+      Record.clear();
+      Expected<unsigned> Code = Stream.readRecord(Entry.ID, Record);
+      if (!Code)
+        return Code.takeError();
+      if (*Code == bitc::MODULE_CODE_TRIPLE) {
+        std::string Triple;
+        if (convertToString(Record, 0, Triple))
+          return error("Invalid triple record");
+        Info.TargetTriple = std::move(Triple);
+      }
+      break;
+    }
+    }
+  }
+}
+
 // Check if the given bitcode buffer contains a global value summary block.
 Expected<BitcodeLTOInfo> BitcodeModule::getLTOInfo() {
   BitstreamCursor Stream(Buffer);

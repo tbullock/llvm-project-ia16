@@ -26,8 +26,10 @@
 #include "llvm/CodeGen/Analysis.h"
 #include "llvm/Config/llvm-config.h"
 #include "llvm/IR/AutoUpgrade.h"
+#include "llvm/IR/Constants.h"
 #include "llvm/IR/DiagnosticPrinter.h"
 #include "llvm/IR/GlobalValue.h"
+#include "llvm/IR/IA16ABI.h"
 #include "llvm/IR/Intrinsics.h"
 #include "llvm/IR/LLVMRemarkStreamer.h"
 #include "llvm/IR/LegacyPassManager.h"
@@ -639,6 +641,61 @@ Expected<std::unique_ptr<InputFile>> InputFile::create(MemoryBufferRef Object) {
   File->ComdatTable = FOrErr->TheReader.getComdatTable();
   File->MbRef =
       Object; // Save a memory buffer reference to an input file object.
+
+  // Inspect original input metadata before a link-time triple override or
+  // module merge can conceal a protected huge identity on another target.
+  for (BitcodeModule &BM : FOrErr->Mods) {
+    std::string &RuntimeIdentity = File->IA16RuntimeIdentities.emplace_back();
+    Expected<BitcodeModuleInfo> Info = BM.getModuleInfo();
+    if (!Info)
+      return Info.takeError();
+    if (!Info->HasModuleMetadata &&
+        Triple(Info->TargetTriple).getArch() != Triple::ia16) {
+      // Minimized ThinLTO records are not full IR and omit module flags.
+      // No metadata means there is no hidden ABI identity to inspect.
+      if (Info->TargetTriple.empty() &&
+          Triple(File->TargetTriple).getArch() == Triple::ia16)
+        return createStringError(
+            inconvertibleErrorCode(),
+            "IA-16 LTO requires full bitcode with ABI metadata");
+      continue;
+    }
+    LLVMContext Context;
+    auto ModuleOrErr =
+        BM.getLazyModule(Context, /*ShouldLazyLoadMetadata=*/true,
+                         /*IsImporting=*/false);
+    if (!ModuleOrErr)
+      return ModuleOrErr.takeError();
+    Module &M = **ModuleOrErr;
+    if (Error Err = M.materializeMetadata())
+      return Err;
+    StringRef Identity;
+    if (StringRef E = validateIA16RuntimeIdentity(M, Identity); !E.empty())
+      return createStringError(inconvertibleErrorCode(), E);
+    RuntimeIdentity = Identity.str();
+    if (StringRef E = validateIA16ProtectedHugeIR(M); !E.empty())
+      return createStringError(inconvertibleErrorCode(), E);
+    if (M.getTargetTriple().getArch() == Triple::ia16 ||
+        isIA16ProtectedHuge(M)) {
+      // Admit original IA16 bodies before IPO can discard invalid objects.
+      if (Error Err = M.materializeAll())
+        return Err;
+      if (StringRef E = validateIA16ProtectedHugeIR(M); !E.empty())
+        return createStringError(inconvertibleErrorCode(), E);
+    }
+    if (StringRef E = validateIA16FPPolicy(M); !E.empty())
+      return createStringError(inconvertibleErrorCode(), E);
+    if (M.getTargetTriple().getArch() != Triple::ia16)
+      continue;
+    const auto *Version = mdconst::dyn_extract_or_null<ConstantInt>(
+        M.getModuleFlag("ia16-abi-version"));
+    if (!Version || Version->getBitWidth() != 32 ||
+        Version->getZExtValue() !=
+            (isIA16ProtectedHuge(M) ? 0x000600 : 0x000500))
+      return createStringError(
+          inconvertibleErrorCode(),
+          "IA-16 bitcode requires ia16-abi-version 0.5; re-emit IR");
+  }
 
   for (unsigned I = 0; I != FOrErr->Mods.size(); ++I) {
     size_t Begin = File->Symbols.size();
