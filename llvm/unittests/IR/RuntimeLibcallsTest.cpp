@@ -131,9 +131,9 @@ TEST(RuntimeLibcallsTest, IA16DefaultRuntime) {
     }
     // IA-16 must not acquire another target's helper naming convention.
     EXPECT_EQ(RTLIB::Unsupported, Info.getSupportedLibcallImpl("__aeabi_idiv"));
-    // IA-16 long double is binary64, not x87 extended or IEEE quad.
-    EXPECT_FALSE(Info.isAvailable(RTLIB::impl_sqrtl_f80));
-    EXPECT_FALSE(Info.isAvailable(RTLIB::impl_sqrtl_f128));
+    // IA-16 long double uses the binary64 math calls.
+    EXPECT_TRUE(Info.isAvailable(RTLIB::impl_sqrt));
+    EXPECT_FALSE(Info.isAvailable(RTLIB::impl_sqrtl));
   }
 }
 
