@@ -480,6 +480,7 @@ def TargetARM : TargetArch<["arm", "thumb", "armeb", "thumbeb"]>;
 def TargetAArch64 : TargetArch<["aarch64", "aarch64_be", "aarch64_32"]>;
 def TargetAMDGPU : TargetArch<["amdgpu"]>;
 def TargetAnyArm : TargetArch<!listconcat(TargetARM.Arches, TargetAArch64.Arches)>;
+def TargetIA16 : TargetArch<["ia16"]>;
 def TargetAVR : TargetArch<["avr"]>;
 def TargetBPF : TargetArch<["bpfel", "bpfeb"]>;
 def TargetHexagon : TargetArch<["hexagon"]>;
@@ -1054,6 +1055,51 @@ def AnnotateType : TypeAttr {
   let HasCustomParsing = 1;
   let AcceptsExprPack = 1;
   let Documentation = [AnnotateTypeDocs];
+}
+
+def IA16NearSection : InheritableAttr, TargetSpecificAttr<TargetIA16> {
+  let Spellings = [GNU<"near_section">];
+  let Subjects = SubjectList<[Function], ErrorDiag>;
+  let Documentation = [InternalOnly];
+}
+
+def IA16FarSection : InheritableAttr, TargetSpecificAttr<TargetIA16> {
+  let Spellings = [GNU<"far_section">];
+  let Subjects = SubjectList<[Function], ErrorDiag>;
+  let Documentation = [InternalOnly];
+}
+
+def IA16AssumeDSData : InheritableAttr, TargetSpecificAttr<TargetIA16> {
+  let Spellings = [GNU<"assume_ds_data">];
+  let Subjects = SubjectList<[Function], ErrorDiag>;
+  let Documentation = [InternalOnly];
+}
+
+def IA16NoAssumeDSData : InheritableAttr, TargetSpecificAttr<TargetIA16> {
+  let Spellings = [GNU<"no_assume_ds_data">];
+  let Subjects = SubjectList<[Function], ErrorDiag>;
+  let Documentation = [InternalOnly];
+}
+
+def IA16RestoreDS : InheritableAttr, TargetSpecificAttr<TargetIA16> {
+  let Spellings = [GNU<"restore_ds">];
+  let Subjects = SubjectList<[Function], ErrorDiag>;
+  let Documentation = [InternalOnly];
+}
+
+def : MutualExclusions<[IA16NearSection, IA16FarSection]>;
+def : MutualExclusions<[IA16AssumeDSData, IA16NoAssumeDSData]>;
+
+def IA16RegParmCall : DeclOrTypeAttr, TargetSpecificAttr<TargetIA16> {
+  let Spellings = [GNU<"regparmcall">];
+  let Documentation = [InternalOnly];
+}
+
+def IA16Interrupt : InheritableAttr, TargetSpecificAttr<TargetIA16> {
+  let Spellings = [GCC<"interrupt">];
+  let Subjects = SubjectList<[Function], ErrorDiag>;
+  let ParseKind = "Interrupt";
+  let Documentation = [InternalOnly];
 }
 
 def ARMInterrupt : InheritableAttr, TargetSpecificAttr<TargetARM> {

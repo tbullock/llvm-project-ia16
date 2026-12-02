@@ -5112,6 +5112,11 @@ static bool ParseTargetArgs(TargetOptions &Opts, ArgList &Args,
 #include "clang/Options/Options.inc"
 #undef TARGET_OPTION_WITH_MARSHALLING
 
+  if (Arg *A = Args.getLastArg(options::OPT_mia16_runtime_EQ))
+    if (Opts.IA16RuntimeIdentity.empty())
+      Diags.Report(diag::err_drv_invalid_value)
+          << A->getAsString(Args) << A->getValue();
+
   if (Arg *A = Args.getLastArg(options::OPT_target_sdk_version_EQ)) {
     llvm::VersionTuple Version;
     if (Version.tryParse(A->getValue()))
@@ -5352,6 +5357,8 @@ std::string CompilerInvocation::computeContextHash() const {
   // Extend the signature with the target options.
   HBuilder.add(getTargetOpts().Triple, getTargetOpts().CPU,
                getTargetOpts().TuneCPU, getTargetOpts().ABI);
+  if (!getTargetOpts().IA16RuntimeIdentity.empty())
+    HBuilder.add(getTargetOpts().IA16RuntimeIdentity);
   HBuilder.addRange(getTargetOpts().FeaturesAsWritten);
 
   // Extend the signature with preprocessor options.

@@ -54,6 +54,7 @@
 #include "clang/Basic/SourceManager.h"
 #include "clang/Basic/Specifiers.h"
 #include "clang/Basic/SyncScope.h"
+#include "clang/Basic/TargetBuiltins.h"
 #include "clang/Basic/TargetInfo.h"
 #include "clang/Lex/Lexer.h" // TODO: Extract static functions to fix layering.
 #include "clang/Sema/Initialization.h"
@@ -2429,6 +2430,55 @@ static void CheckNonNullArgument(Sema &S, const Expr *ArgExpr,
 bool Sema::CheckTSBuiltinFunctionCall(const TargetInfo &TI, unsigned BuiltinID,
                                       CallExpr *TheCall) {
   switch (TI.getTriple().getArch()) {
+  case llvm::Triple::ia16: {
+    if (BuiltinID == IA16::BI__builtin_ia16_FP_OFF ||
+        BuiltinID == IA16::BI__builtin_ia16_FP_SEG) {
+      if (checkArgCount(TheCall, 1))
+        return true;
+      ExprResult Arg = DefaultFunctionArrayLvalueConversion(TheCall->getArg(0));
+      if (Arg.isInvalid())
+        return true;
+      TheCall->setArg(0, Arg.get());
+      if (!Arg.get()->getType()->isPointerType()) {
+        Diag(Arg.get()->getExprLoc(), diag::err_typecheck_convert_incompatible)
+            << Arg.get()->getType() << Context.VoidPtrTy << 1 << 0 << 0;
+        return true;
+      }
+      QualType Pointee = Arg.get()->getType()->getPointeeType();
+      unsigned AS = Context.getTargetAddressSpace(Pointee.getAddressSpace());
+      if (AS > 5) {
+        Diag(Arg.get()->getExprLoc(), diag::err_typecheck_convert_incompatible)
+            << Arg.get()->getType() << Context.VoidPtrTy << 1 << 0 << 0;
+        return true;
+      }
+      TheCall->setType(Context.UnsignedIntTy);
+    } else if (BuiltinID == IA16::BI__builtin_ia16_make_far ||
+               BuiltinID == IA16::BI__builtin_ia16_make_near) {
+      bool Far = BuiltinID == IA16::BI__builtin_ia16_make_far;
+      if (checkArgCount(TheCall, Far ? 2 : 1))
+        return true;
+      for (unsigned I = 0; I < TheCall->getNumArgs(); ++I) {
+        Expr *Arg = TheCall->getArg(I);
+        if (convertArgumentToType(Arg, Context.UnsignedIntTy))
+          return true;
+        TheCall->setArg(I, Arg);
+      }
+      if (Far && TI.hasFeature("protected-huge")) {
+        Expr::EvalResult Selector;
+        if (TheCall->getArg(0)->EvaluateAsInt(Selector, Context) &&
+            (Selector.Val.getInt().getZExtValue() & 15)) {
+          unsigned ID = getDiagnostics().getCustomDiagID(
+              DiagnosticsEngine::Error,
+              "protected huge AS1 selector must be divisible by 16");
+          Diag(TheCall->getArg(0)->getExprLoc(), ID);
+          return true;
+        }
+      }
+      TheCall->setType(Context.getPointerType(Context.getAddrSpaceQualType(
+          Context.VoidTy, getLangASFromTargetAS(Far ? 1 : 0))));
+    }
+    return false;
+  }
   default:
     // Some builtins don't require additional checking, so just consider these
     // acceptable.

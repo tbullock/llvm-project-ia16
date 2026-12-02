@@ -6772,6 +6772,8 @@ def err_typecheck_field_variable_size : Error<
   "extension will never be supported">;
 def err_vm_func_decl : Error<
   "function declaration cannot have variably modified type">;
+def err_ia16_object_too_large : Error<
+  "IA-16 %select{ordinary|huge|stack}0 object exceeds %1 bytes">;
 def err_array_too_large : Error<
   "array is too large (%0 elements)">;
 
@@ -14717,4 +14719,7 @@ def err_cuda_device_kernel_launch_not_supported
 def err_cuda_device_kernel_launch_require_rdc
     : Error<"kernel launch from __device__ or __global__ function requires "
             "relocatable device code (i.e. requires -fgpu-rdc)">;
+
+def err_ia16_interrupt_signature : Error<
+  "IA-16 interrupt function must have void return type and no parameters">;
 } // end of sema component.

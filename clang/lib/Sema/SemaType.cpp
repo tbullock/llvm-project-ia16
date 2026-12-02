@@ -127,6 +127,7 @@ static void diagnoseBadTypeAttribute(Sema &S, const ParsedAttr &attr,
   case ParsedAttr::AT_FastCall:                                                \
   case ParsedAttr::AT_StdCall:                                                 \
   case ParsedAttr::AT_ThisCall:                                                \
+  case ParsedAttr::AT_IA16RegParmCall:                                         \
   case ParsedAttr::AT_RegCall:                                                 \
   case ParsedAttr::AT_Pascal:                                                  \
   case ParsedAttr::AT_SwiftCall:                                               \
@@ -2126,7 +2127,13 @@ bool Sema::checkArrayTooLarge(QualType ElementType,
     ActiveSizeBits =
         std::max(ActiveSizeBits, ConstantArrayType::getNumAddressingBits(
                                      Context, ElementType, NumElements));
-  if (ActiveSizeBits <= ConstantArrayType::getMaxSizeBits(Context))
+  unsigned MaxSizeBits = ConstantArrayType::getMaxSizeBits(Context);
+  const TargetInfo &Target = Context.getTargetInfo();
+  if (Target.getTriple().getArch() == llvm::Triple::ia16 &&
+      Context.getTargetAddressSpace(ElementType.getAddressSpace()) == 2)
+    MaxSizeBits =
+        std::min(MaxSizeBits, Target.hasFeature("protected-huge") ? 28U : 20U);
+  if (ActiveSizeBits <= MaxSizeBits)
     return false;
 
   Diag(Loc, diag::err_array_too_large)
@@ -5053,6 +5060,21 @@ static TypeSourceInfo *GetFullTypeForDeclarator(TypeProcessingState &state,
       // does not have a K&R-style identifier list), then the arguments are part
       // of the type, otherwise the argument list is ().
       DeclaratorChunk::FunctionTypeInfo &FTI = DeclType.Fun;
+      // Classical IA-16 syntax puts the code qualifier on the return type.
+      // A qualifier on a pointer's pointee still describes returned data.
+      std::optional<LangAS> IA16CodeAS;
+      if (Context.getTargetInfo().getTriple().getArch() == llvm::Triple::ia16 &&
+          T.hasAddressSpace()) {
+        unsigned AS = Context.getTargetAddressSpace(T.getAddressSpace());
+        if (AS != 0 && AS != 1 && AS != 4 && AS != 5) {
+          S.Diag(DeclType.Loc, diag::err_attribute_address_function_type);
+          D.setInvalidType();
+        } else {
+          unsigned CodeAS = AS == 0 || AS == 4 ? 4 : 5;
+          IA16CodeAS = getLangASFromTargetAS(CodeAS);
+        }
+        T = Context.removeAddrSpaceQualType(T);
+      }
       IsQualifiedFunction =
           FTI.hasMethodTypeQualifiers() || FTI.hasRefQualifier();
 
@@ -5601,6 +5623,18 @@ static TypeSourceInfo *GetFullTypeForDeclarator(TypeProcessingState &state,
           EPI.TypeQuals.addAddressSpace(AS);
         }
         T = Context.getFunctionType(T, ParamTys, EPI);
+      }
+      if (IA16CodeAS) {
+        QualType Marked = Context.getAddrSpaceQualType(T, *IA16CodeAS);
+        QualType Equivalent =
+            Context.getTargetAddressSpace(*IA16CodeAS) ==
+                    Context.getTargetInfo().getDefaultCodeAddressSpace()
+                ? T
+                : Marked;
+        auto *A = AddressSpaceAttr::CreateImplicit(
+            Context, static_cast<unsigned>(*IA16CodeAS),
+            SourceRange(DeclType.Loc));
+        T = state.getAttributedType(A, Marked, Equivalent);
       }
       break;
     }
@@ -6781,6 +6815,32 @@ static bool BuildAddressSpaceIndex(Sema &S, LangAS &ASIdx,
 QualType Sema::BuildAddressSpaceAttr(QualType &T, LangAS ASIdx, Expr *AddrSpace,
                                      SourceLocation AttrLoc) {
   if (!AddrSpace->isValueDependent()) {
+    if (T->isFunctionType() &&
+        Context.getTargetInfo().getTriple().getArch() == llvm::Triple::ia16) {
+      unsigned AS = Context.getTargetAddressSpace(ASIdx);
+      if (AS != 0 && AS != 1 && AS != 4 && AS != 5) {
+        Diag(AttrLoc, diag::err_attribute_address_function_type);
+        return QualType();
+      }
+      AS = AS == 0 || AS == 4 ? 4 : 5;
+      QualType Previous = T;
+      while (const auto *AT = Previous->getAs<AttributedType>()) {
+        Previous = AT->getModifiedType();
+        if (AT->getAttrKind() == attr::AddressSpace &&
+            Previous.hasAddressSpace()) {
+          if (Context.getTargetAddressSpace(Previous.getAddressSpace()) != AS) {
+            Diag(AttrLoc, diag::err_attribute_address_multiple_qualifiers);
+            return QualType();
+          }
+          break;
+        }
+      }
+      // Explicit model-default code qualifiers have the same canonical type
+      // as an unqualified function. Their modified attributed type retains
+      // the spelling's code AS so conflicting qualifiers are still diagnosed.
+      unsigned DefaultAS = Context.getTargetInfo().getDefaultCodeAddressSpace();
+      ASIdx = AS == DefaultAS ? LangAS::Default : getLangASFromTargetAS(AS);
+    }
     if (DiagnoseMultipleAddrSpaceAttributes(*this, T.getAddressSpace(), ASIdx,
                                             AttrLoc))
       return QualType();
@@ -6838,7 +6898,8 @@ static void HandleAddressSpaceTypeAttribute(QualType &Type,
 
   // ISO/IEC TR 18037 S5.3 (amending C99 6.7.3): "A function type shall not be
   // qualified by an address-space qualifier."
-  if (Type->isFunctionType()) {
+  if (Type->isFunctionType() &&
+      S.Context.getTargetInfo().getTriple().getArch() != llvm::Triple::ia16) {
     S.Diag(Attr.getLoc(), diag::err_attribute_address_function_type);
     Attr.setInvalid();
     return;
@@ -6874,13 +6935,53 @@ static void HandleAddressSpaceTypeAttribute(QualType &Type,
     // later.
     QualType T;
     if (!ASArgExpr->isValueDependent()) {
+      // IA-16 permits the GNU postfix spelling on a function pointer:
+      // int (*p)(void) __far. It qualifies the function, not p's storage.
+      bool IA16FunctionPointer =
+          Type->isFunctionPointerType() &&
+          Ctx.getTargetInfo().getTriple().getArch() == llvm::Triple::ia16;
+      QualType SubjectType =
+          IA16FunctionPointer ? Type->getPointeeType() : Type;
+      if (IA16FunctionPointer) {
+        QualType Previous = Type;
+        while (const auto *AT = Previous->getAs<AttributedType>()) {
+          Previous = AT->getModifiedType();
+          QualType Old = Previous->getPointeeType();
+          if (AT->getAttrKind() == attr::AddressSpace && !Old.isNull() &&
+              Old.hasAddressSpace()) {
+            unsigned NewAS = Ctx.getTargetAddressSpace(ASIdx);
+            NewAS = NewAS == 0 || NewAS == 4 ? 4 : 5;
+            if (Ctx.getTargetAddressSpace(Old.getAddressSpace()) != NewAS) {
+              S.Diag(Attr.getLoc(),
+                     diag::err_attribute_address_multiple_qualifiers);
+              Attr.setInvalid();
+              return;
+            }
+          }
+        }
+      }
       QualType EquivType =
-          S.BuildAddressSpaceAttr(Type, ASIdx, ASArgExpr, Attr.getLoc());
+          S.BuildAddressSpaceAttr(SubjectType, ASIdx, ASArgExpr, Attr.getLoc());
+      if (IA16FunctionPointer && !EquivType.isNull())
+        EquivType = Ctx.getQualifiedType(Ctx.getPointerType(EquivType),
+                                         Type.getQualifiers());
       if (EquivType.isNull()) {
         Attr.setInvalid();
         return;
       }
-      T = State.getAttributedType(ASAttr, Type, EquivType);
+      QualType ModifiedType = Type;
+      if (Ctx.getTargetInfo().getTriple().getArch() == llvm::Triple::ia16 &&
+          (SubjectType->isFunctionType() || IA16FunctionPointer)) {
+        unsigned AS = Ctx.getTargetAddressSpace(ASIdx);
+        QualType Marked = Ctx.getAddrSpaceQualType(
+            Ctx.removeAddrSpaceQualType(SubjectType),
+            getLangASFromTargetAS(AS == 0 || AS == 4 ? 4 : 5));
+        ModifiedType = IA16FunctionPointer
+                           ? Ctx.getQualifiedType(Ctx.getPointerType(Marked),
+                                                  Type.getQualifiers())
+                           : Marked;
+      }
+      T = State.getAttributedType(ASAttr, ModifiedType, EquivType);
     } else {
       T = State.getAttributedType(ASAttr, Type, Type);
       T = S.BuildAddressSpaceAttr(T, ASIdx, ASArgExpr, Attr.getLoc());
@@ -7978,6 +8079,8 @@ static Attr *getCCTypeAttr(ASTContext &Ctx, ParsedAttr &Attr) {
     return createSimpleAttr<StdCallAttr>(Ctx, Attr);
   case ParsedAttr::AT_ThisCall:
     return createSimpleAttr<ThisCallAttr>(Ctx, Attr);
+  case ParsedAttr::AT_IA16RegParmCall:
+    return createSimpleAttr<IA16RegParmCallAttr>(Ctx, Attr);
   case ParsedAttr::AT_RegCall:
     return createSimpleAttr<RegCallAttr>(Ctx, Attr);
   case ParsedAttr::AT_Pascal:
@@ -8572,6 +8675,11 @@ static bool handleFunctionTypeAttr(TypeProcessingState &state, ParsedAttr &attr,
     return true;
 
   const FunctionType *fn = unwrapped.get();
+  if (S.Context.getTargetInfo().getTriple().getArch() == llvm::Triple::ia16)
+    if (const auto *Proto = dyn_cast<FunctionProtoType>(fn))
+      if (Proto->isVariadic() && (CC == CC_X86StdCall || CC == CC_X86RegCall))
+        CC = CC_C;
+
   CallingConv CCOld = fn->getCallConv();
   Attr *CCAttr = getCCTypeAttr(S.Context, attr);
 
@@ -10668,6 +10776,12 @@ QualType Sema::BuildUnaryTransformType(QualType BaseType, UTTKind UKind,
 }
 
 QualType Sema::BuildAtomicType(QualType T, SourceLocation Loc) {
+  if (Context.getTargetInfo().getTriple().getArch() == llvm::Triple::ia16) {
+    Diag(Loc, diag::err_atomic_unsupported)
+        << Context.getTargetInfo().getTriple().str();
+    return QualType();
+  }
+
   if (!T->isDependentType() && !isa<AutoType>(T)) {
     // FIXME: It isn't entirely clear whether incomplete atomic types
     // are allowed or not; for simplicity, ban them for the moment.

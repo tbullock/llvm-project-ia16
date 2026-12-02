@@ -35,6 +35,7 @@
 #include "llvm/IR/DebugInfo.h"
 #include "llvm/IR/DiagnosticInfo.h"
 #include "llvm/IR/GlobalValue.h"
+#include "llvm/IR/IA16ABI.h"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/LLVMRemarkStreamer.h"
 #include "llvm/IR/Module.h"
@@ -172,6 +173,47 @@ void BackendConsumer::HandleInterestingDecl(DeclGroupRef D) {
   HandleTopLevelDecl(D);
 }
 
+// Validate every original before merging or propagating command-line function
+// attributes. A merged Error flag cannot detect an untagged participant.
+static bool checkIA16RuntimeInputs(ArrayRef<llvm::Module *> Modules,
+                                   DiagnosticsEngine &Diags) {
+  SmallVector<StringRef, 4> Identities;
+  StringRef Expected;
+  for (llvm::Module *M : Modules) {
+    if (Error E = M->materializeMetadata()) {
+      Diags.Report(diag::err_invalid_llvm_ir) << toString(std::move(E));
+      return true;
+    }
+    StringRef Identity;
+    if (StringRef Error = validateIA16RuntimeIdentity(*M, Identity);
+        !Error.empty()) {
+      Diags.Report(diag::err_invalid_llvm_ir) << Error;
+      return true;
+    }
+    Identities.push_back(Identity);
+    if (!Identity.empty())
+      Expected = Identity;
+  }
+  if (!Expected.empty())
+    for (StringRef Identity : Identities)
+      if (Identity != Expected) {
+        Diags.Report(diag::err_invalid_llvm_ir)
+            << "IA-16 runtime identity must match on every original bitcode "
+               "module";
+        return true;
+      }
+  return false;
+}
+
+static bool checkIA16RuntimeLinkModules(llvm::Module &Primary,
+                                        ArrayRef<LinkModule> LinkModules,
+                                        DiagnosticsEngine &Diags) {
+  SmallVector<llvm::Module *, 4> Modules{&Primary};
+  for (const LinkModule &LM : LinkModules)
+    Modules.push_back(LM.Module.get());
+  return checkIA16RuntimeInputs(Modules, Diags);
+}
+
 // Links each entry in LinkModules into our module. Returns true on error.
 bool BackendConsumer::LinkInModules(llvm::Module *M) {
   // Builtin bitcode is internalized into the module that links it, so each
@@ -181,6 +223,39 @@ bool BackendConsumer::LinkInModules(llvm::Module *M) {
       loadLinkModules(CI, M->getContext(), LinkModules,
                       /*OnlyInternalized=*/true))
     return true;
+
+  if (checkIA16RuntimeLinkModules(*M, LinkModules, Diags))
+    return true;
+  for (auto &LM : LinkModules) {
+    assert(LM.Module && "LinkModule does not actually have a module");
+
+    if (Error E = LM.Module->materializeMetadata()) {
+      Diags.Report(diag::err_invalid_llvm_ir) << toString(std::move(E));
+      return true;
+    }
+    if (StringRef E = validateIA16ProtectedHugeIR(*LM.Module); !E.empty()) {
+      Diags.Report(diag::err_invalid_llvm_ir) << E;
+      return true;
+    }
+    if (isIA16ProtectedHuge(*M) || isIA16ProtectedHuge(*LM.Module)) {
+      if (!isIA16ProtectedHuge(*M) || !isIA16ProtectedHuge(*LM.Module)) {
+        Diags.Report(diag::err_invalid_llvm_ir)
+            << "protected huge bitcode linking requires ABI 0.6 on every input";
+        return true;
+      }
+    }
+
+    if (LM.Module->getTargetTriple().getArch() == llvm::Triple::ia16) {
+      if (Error E = LM.Module->materializeAll()) {
+        Diags.Report(diag::err_invalid_llvm_ir) << toString(std::move(E));
+        return true;
+      }
+      if (StringRef E = validateIA16ProtectedHugeIR(*LM.Module); !E.empty()) {
+        Diags.Report(diag::err_invalid_llvm_ir) << E;
+        return true;
+      }
+    }
+  }
 
   return linkInModules(*M, LinkModules, CodeGenOpts, LangOpts, TargetOpts,
                        DiagConsumer);
@@ -239,6 +314,9 @@ void BackendConsumer::HandleTranslationUnit(ASTContext &C) {
     Ctx.setDiagnosticsMisExpectTolerance(
       CodeGenOpts.DiagnosticsMisExpectTolerance);
   }
+
+  if (checkIA16RuntimeLinkModules(*getModule(), LinkModules, Diags))
+    return;
 
   // Link each LinkModule into our module.
   if (!CodeGenOpts.LinkBitcodePostopt && LinkInModules(getModule()))
@@ -316,6 +394,7 @@ CodeGenAction::CodeGenAction(unsigned _Act, LLVMContext *_VMContext)
 
 CodeGenAction::~CodeGenAction() {
   TheModule.reset();
+  LinkModules.clear();
   if (OwnsVMContext)
     delete VMContext;
 }
@@ -446,20 +525,28 @@ CodeGenAction::loadModule(MemoryBufferRef MBRef) {
     if (!BMsOrErr)
       return DiagErrors(BMsOrErr.takeError());
     BitcodeModule *Bm = llvm::lto::findThinLTOModule(*BMsOrErr);
-    // We have nothing to do if the file contains no ThinLTO module. This is
-    // possible if ThinLTO compilation was not able to split module. Content of
-    // the file was already processed by indexing and will be passed to the
-    // linker using merged object file.
-    if (!Bm) {
-      auto M = std::make_unique<llvm::Module>("empty", *VMContext);
-      M->setTargetTriple(Triple(CI.getTargetOpts().Triple));
-      return M;
+    SmallVector<std::unique_ptr<llvm::Module>, 2> Originals;
+    SmallVector<llvm::Module *, 2> OriginalPointers;
+    for (BitcodeModule &BM : *BMsOrErr) {
+      auto MOrErr = BM.parseModule(*VMContext);
+      if (!MOrErr)
+        return DiagErrors(MOrErr.takeError());
+      OriginalPointers.push_back(MOrErr->get());
+      Originals.push_back(std::move(*MOrErr));
     }
-    Expected<std::unique_ptr<llvm::Module>> MOrErr =
-        Bm->parseModule(*VMContext);
-    if (!MOrErr)
-      return DiagErrors(MOrErr.takeError());
-    return std::move(*MOrErr);
+    if (checkIA16RuntimeInputs(OriginalPointers, CI.getDiagnostics()))
+      return {};
+    if (Bm)
+      return std::move(Originals[Bm - BMsOrErr->data()]);
+
+    // A split container with no ThinLTO part still needs a native placeholder.
+    // Its original modules were checked above, before any identity can be lost.
+    auto M = std::make_unique<llvm::Module>("empty", *VMContext);
+    M->setTargetTriple(Triple(CI.getTargetOpts().Triple));
+    if (!Originals.empty() && copyIA16RuntimeModuleIdentity(
+                                  *Originals.front(), *M, CI.getDiagnostics()))
+      return {};
+    return M;
   }
 
   // Load bitcode modules to link with, if we need to.
@@ -551,6 +638,44 @@ void CodeGenAction::ExecuteAction() {
   TheModule = loadModule(*MainFile);
   if (!TheModule)
     return;
+  if (checkIA16RuntimeLinkModules(*TheModule, LinkModules, Diagnostics))
+    return;
+  StringRef RuntimeIdentity;
+  if (StringRef Error =
+          validateIA16RuntimeIdentity(*TheModule, RuntimeIdentity);
+      !Error.empty()) {
+    Diagnostics.Report(diag::err_invalid_llvm_ir) << Error;
+    return;
+  }
+  StringRef RequestedIdentity = CI.getTargetOpts().IA16RuntimeIdentity;
+  if (!RequestedIdentity.empty() && RequestedIdentity != RuntimeIdentity) {
+    Diagnostics.Report(diag::err_invalid_llvm_ir)
+        << "explicit IA-16 runtime identity does not match the original IR "
+           "module";
+    return;
+  }
+  if (!RuntimeIdentity.empty() &&
+      llvm::Triple(CI.getTargetOpts().Triple).getArch() != llvm::Triple::ia16) {
+    Diagnostics.Report(diag::err_invalid_llvm_ir)
+        << "tagged IA-16 input cannot be overridden to a foreign architecture";
+    return;
+  }
+  if (llvm::StringRef Error = llvm::validateIA16ProtectedHugeIR(*TheModule);
+      !Error.empty()) {
+    Diagnostics.Report(diag::err_invalid_llvm_ir) << Error;
+    return;
+  }
+  if (llvm::isIA16ProtectedHuge(*TheModule)) {
+    llvm::StringRef Error = llvm::validateIA16ProtectedHugeIR(*TheModule);
+    if (Error.empty() &&
+        llvm::Triple::normalize(CI.getTargetOpts().Triple) !=
+            llvm::Triple::normalize(TheModule->getTargetTriple().str()))
+      Error = "protected huge input triple cannot be overridden";
+    if (!Error.empty()) {
+      Diagnostics.Report(diag::err_invalid_llvm_ir) << Error;
+      return;
+    }
+  }
 
   const TargetOptions &TargetOpts = CI.getTargetOpts();
   if (TheModule->getTargetTriple().str() != TargetOpts.Triple) {

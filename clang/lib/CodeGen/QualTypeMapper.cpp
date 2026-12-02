@@ -657,6 +657,10 @@ QualTypeMapper::createOpenCLOpaqueType(const clang::Type *T) {
 const llvm::abi::Type *
 QualTypeMapper::createPointerTypeForPointee(QualType PointeeType) {
   auto AddrSpace = PointeeType.getAddressSpace();
+  if (PointeeType->isFunctionType() && !PointeeType.hasAddressSpace() &&
+      ASTCtx.getTargetInfo().getTriple().getArch() == llvm::Triple::ia16)
+    AddrSpace = getLangASFromTargetAS(
+        ASTCtx.getTargetInfo().getDefaultCodeAddressSpace());
   auto PointerSize = ASTCtx.getTargetInfo().getPointerWidth(AddrSpace);
   llvm::Align Alignment =
       llvm::Align(ASTCtx.getTargetInfo().getPointerAlign(AddrSpace));
@@ -664,7 +668,7 @@ QualTypeMapper::createPointerTypeForPointee(QualType PointeeType) {
   // address space, which may differ from the default data address space on
   // targets like AMDGPU.
   unsigned TargetAddrSpace =
-      PointeeType->isFunctionType() && !PointeeType.hasAddressSpace()
+      PointeeType->isFunctionType() && AddrSpace == LangAS::Default
           ? DL.getProgramAddressSpace()
           : ASTCtx.getTargetInfo().getTargetAddressSpace(AddrSpace);
   // The default address space may map to a non-zero target address space

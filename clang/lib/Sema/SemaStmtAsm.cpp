@@ -500,13 +500,21 @@ StmtResult Sema::ActOnGCCAsmStmt(SourceLocation AsmLoc, bool IsSimple,
             // integral constant expressions if they were cast to int.
             llvm::APSInt IntResult;
             if (EVResult.Val.toIntegralConstant(IntResult, InputExpr->getType(),
-                                                Context))
+                                                Context)) {
+              // IA-16's immediate ranges describe C values, not signed
+              // interpretations of their narrow bit patterns. Preserve an
+              // unsigned value's leading zero for ConstraintInfo's APInt check.
+              if (Context.getTargetInfo().getTriple().getArch() ==
+                      llvm::Triple::ia16 &&
+                  IntResult.isUnsigned())
+                IntResult = IntResult.extend(IntResult.getBitWidth() + 1);
               if (!Info.isValidAsmImmediate(IntResult))
                 return StmtError(
                     Diag(InputExpr->getBeginLoc(),
                          diag::err_invalid_asm_value_for_constraint)
                     << toString(IntResult, 10) << Info.getConstraintStr()
                     << InputExpr->getSourceRange());
+            }
           }
         }
       }

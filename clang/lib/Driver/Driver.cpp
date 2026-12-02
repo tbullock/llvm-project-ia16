@@ -28,6 +28,7 @@
 #include "ToolChains/Haiku.h"
 #include "ToolChains/Hexagon.h"
 #include "ToolChains/Hurd.h"
+#include "ToolChains/IA16.h"
 #include "ToolChains/LFILinux.h"
 #include "ToolChains/Lanai.h"
 #include "ToolChains/Linux.h"
@@ -1807,6 +1808,26 @@ Compilation *Driver::BuildCompilation(ArrayRef<const char *> ArgList) {
   // Owned by the host.
   const ToolChain &TC =
       getToolChain(*UArgs, computeTargetTriple(*this, TargetTriple, *UArgs));
+
+  if (const Arg *A = UArgs->getLastArg(options::OPT_mia16_fp_EQ)) {
+    A->claim();
+    StringRef Policy = A->getValue();
+    if (TC.getTriple().getArch() != llvm::Triple::ia16)
+      Diag(diag::err_drv_unsupported_opt_for_target)
+          << A->getAsString(*UArgs) << TC.getTriple().str();
+    else if (Policy != "soft" && Policy != "auto" && Policy != "required")
+      Diag(diag::err_drv_invalid_value) << A->getAsString(*UArgs) << Policy;
+  }
+
+  if (const Arg *A = UArgs->getLastArg(options::OPT_mia16_runtime_EQ)) {
+    A->claim();
+    if (TC.getTriple().getArch() != llvm::Triple::ia16)
+      Diag(diag::err_drv_unsupported_opt_for_target)
+          << A->getAsString(*UArgs) << TC.getTriple().str();
+    else if (StringRef(A->getValue()).empty())
+      Diag(diag::err_drv_invalid_value)
+          << A->getAsString(*UArgs) << A->getValue();
+  }
 
   {
     SmallVector<std::string> MultilibMacroDefinesStr =
@@ -6271,6 +6292,9 @@ const ToolChain &Driver::getToolChain(const ArgList &Args,
   auto &TC = ToolChains[Target.str()];
   if (!TC) {
     switch (Target.getOS()) {
+    case llvm::Triple::DOS:
+      TC = std::make_unique<toolchains::IA16ToolChain>(*this, Target, Args);
+      break;
     case llvm::Triple::AIX:
       TC = std::make_unique<toolchains::AIX>(*this, Target, Args);
       break;

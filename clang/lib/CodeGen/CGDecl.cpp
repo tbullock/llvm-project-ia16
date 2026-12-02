@@ -1966,7 +1966,7 @@ void CodeGenFunction::emitZeroOrPatternForAutoVarInit(QualType type,
     if (CGM.stopAutoInit())
       return;
     if (!EltSize.isOne())
-      SizeVal = Builder.CreateNUWMul(SizeVal, CGM.getSize(EltSize));
+      SizeVal = EmitVLAExtentMultiply(SizeVal, CGM.getSize(EltSize));
     auto *I = Builder.CreateMemSet(Loc, llvm::ConstantInt::get(Int8Ty, 0),
                                    SizeVal, isVolatile);
     I->addAnnotationMetadata("auto-init");
@@ -1989,7 +1989,7 @@ void CodeGenFunction::emitZeroOrPatternForAutoVarInit(QualType type,
     Builder.CreateCondBr(IsZeroSizedVLA, ContBB, SetupBB);
     EmitBlock(SetupBB);
     if (!EltSize.isOne())
-      SizeVal = Builder.CreateNUWMul(SizeVal, CGM.getSize(EltSize));
+      SizeVal = EmitVLAExtentMultiply(SizeVal, CGM.getSize(EltSize));
     llvm::Value *BaseSizeInChars =
         llvm::ConstantInt::get(IntPtrTy, EltSize.getQuantity());
     Address Begin = Loc.withElementType(Int8Ty);

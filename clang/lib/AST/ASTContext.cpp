@@ -2488,6 +2488,10 @@ TypeInfo ASTContext::getTypeInfoImpl(const Type *T) const {
     break;
   case Type::Pointer:
     AS = cast<PointerType>(T)->getPointeeType().getAddressSpace();
+    if (cast<PointerType>(T)->getPointeeType()->isFunctionType() &&
+        AS == LangAS::Default &&
+        Target->getTriple().getArch() == llvm::Triple::ia16)
+      AS = getLangASFromTargetAS(Target->getDefaultCodeAddressSpace());
     Width = Target->getPointerWidth(AS);
     Align = Target->getPointerAlign(AS);
     break;
@@ -5732,11 +5736,15 @@ bool ASTContext::computeBestEnumTypes(bool IsPacked, unsigned NumNegativeBits,
     // If it's packed, check also if it fits a char or a short.
     if (IsPacked && NumPositiveBits <= CharWidth) {
       BestType = UnsignedCharTy;
-      BestPromotionType = IntTy;
+      BestPromotionType = !LangOpts.CPlusPlus ? getPromotedIntegerType(BestType)
+                          : NumPositiveBits < IntWidth ? IntTy
+                                                       : UnsignedIntTy;
       BestWidth = CharWidth;
     } else if (IsPacked && NumPositiveBits <= ShortWidth) {
       BestType = UnsignedShortTy;
-      BestPromotionType = IntTy;
+      BestPromotionType = !LangOpts.CPlusPlus ? getPromotedIntegerType(BestType)
+                          : NumPositiveBits < IntWidth ? IntTy
+                                                       : UnsignedIntTy;
       BestWidth = ShortWidth;
     } else if (NumPositiveBits <= IntWidth) {
       BestType = UnsignedIntTy;

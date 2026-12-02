@@ -4767,6 +4767,7 @@ bool AttributedType::isCallingConv() const {
   case attr::FastCall:
   case attr::StdCall:
   case attr::ThisCall:
+  case attr::IA16RegParmCall:
   case attr::RegCall:
   case attr::SwiftCall:
   case attr::SwiftAsyncCall:

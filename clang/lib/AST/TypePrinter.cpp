@@ -2111,6 +2111,9 @@ void TypePrinter::printAttributedAfter(const AttributedType *T,
   case attr::Pascal: OS << "pascal"; break;
   case attr::MSABI: OS << "ms_abi"; break;
   case attr::SysVABI: OS << "sysv_abi"; break;
+  case attr::IA16RegParmCall:
+    OS << "regparmcall";
+    break;
   case attr::RegCall: OS << "regcall"; break;
   case attr::Pcs: {
     OS << "pcs(";

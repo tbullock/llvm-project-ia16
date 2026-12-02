@@ -2351,7 +2351,7 @@ CodeGenFunction::EmitNullInitialization(Address DestPtr, QualType Ty) {
       SizeVal = VlaSize.NumElts;
       CharUnits eltSize = getContext().getTypeSizeInChars(VlaSize.Type);
       if (!eltSize.isOne())
-        SizeVal = Builder.CreateNUWMul(SizeVal, CGM.getSize(eltSize));
+        SizeVal = EmitVLAExtentMultiply(SizeVal, CGM.getSize(eltSize));
       vla = vlaType;
     } else {
       return;
@@ -2514,7 +2514,7 @@ llvm::Value *CodeGenFunction::emitArrayLength(const ArrayType *origArrayType,
 
   // If we had any VLA dimensions, factor them in.
   if (numVLAElements)
-    numElements = Builder.CreateNUWMul(numVLAElements, numElements);
+    numElements = EmitVLAExtentMultiply(numVLAElements, numElements);
 
   return numElements;
 }
@@ -2523,6 +2523,24 @@ CodeGenFunction::VlaSizePair CodeGenFunction::getVLASize(QualType type) {
   const VariableArrayType *vla = getContext().getAsVariableArrayType(type);
   assert(vla && "type was not a variable array type!");
   return getVLASize(vla);
+}
+
+llvm::Value *CodeGenFunction::EmitVLAExtentMultiply(llvm::Value *LHS,
+                                                    llvm::Value *RHS) {
+  if (getTarget().getTriple().getArch() != llvm::Triple::ia16)
+    return Builder.CreateNUWMul(LHS, RHS);
+  llvm::Function *Checked =
+      CGM.getIntrinsic(llvm::Intrinsic::umul_with_overflow, LHS->getType());
+  llvm::Value *Pair = Builder.CreateCall(Checked, {LHS, RHS});
+  llvm::Value *Product = Builder.CreateExtractValue(Pair, 0);
+  llvm::Value *Overflow = Builder.CreateExtractValue(Pair, 1);
+  llvm::Constant *Rejected = llvm::Constant::getAllOnesValue(LHS->getType());
+  // Keep a previously rejected dimension/product rejected even if another
+  // (invalid zero) dimension would otherwise turn the product into zero.
+  Overflow = Builder.CreateOr(
+      Overflow, Builder.CreateOr(Builder.CreateICmpEQ(LHS, Rejected),
+                                 Builder.CreateICmpEQ(RHS, Rejected)));
+  return Builder.CreateSelect(Overflow, Rejected, Product);
 }
 
 CodeGenFunction::VlaSizePair
@@ -2540,9 +2558,7 @@ CodeGenFunction::getVLASize(const VariableArrayType *type) {
     if (!numElements) {
       numElements = vlaSize;
     } else {
-      // It's undefined behavior if this wraps around, so mark it that way.
-      // FIXME: Teach -fsanitize=undefined to trap this.
-      numElements = Builder.CreateNUWMul(numElements, vlaSize);
+      numElements = EmitVLAExtentMultiply(numElements, vlaSize);
     }
   } while ((type = getContext().getAsVariableArrayType(elementType)));
 
@@ -2674,8 +2690,19 @@ void CodeGenFunction::EmitVariablyModifiedType(QualType type) {
 
           // Always zexting here would be wrong if it weren't
           // undefined behavior to have a negative bound.
-          // FIXME: What about when size's type is larger than size_t?
-          entry = Builder.CreateIntCast(size, SizeTy, /*signed*/ false);
+          if (getTarget().getTriple().getArch() == llvm::Triple::ia16 &&
+              size->getType()->getIntegerBitWidth() > SizeTy->getBitWidth()) {
+            llvm::Constant *Max = llvm::ConstantInt::get(
+                size->getType(),
+                llvm::APInt::getMaxValue(SizeTy->getBitWidth())
+                    .zext(size->getType()->getIntegerBitWidth()));
+            llvm::Value *TooWide = Builder.CreateICmpUGT(size, Max);
+            llvm::Value *Narrow = Builder.CreateIntCast(size, SizeTy, false);
+            entry = Builder.CreateSelect(
+                TooWide, llvm::Constant::getAllOnesValue(SizeTy), Narrow);
+          } else {
+            entry = Builder.CreateIntCast(size, SizeTy, /*signed*/ false);
+          }
         }
       }
       type = vat->getElementType();

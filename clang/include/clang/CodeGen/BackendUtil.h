@@ -37,6 +37,12 @@ enum BackendAction {
   Backend_EmitObj       ///< Emit native object files
 };
 
+/// Preserve the checked IA-16 contract on an empty distributed backend result.
+/// Returns true after reporting invalid original metadata; other targets and
+/// untagged modules retain their existing placeholder behavior.
+bool copyIA16RuntimeModuleIdentity(const llvm::Module &From, llvm::Module &To,
+                                   DiagnosticsEngine &Diags);
+
 void emitBackendOutput(CompilerInstance &CI, CodeGenOptions &CGOpts,
                        llvm::Module *M, BackendAction Action,
                        llvm::IntrusiveRefCntPtr<llvm::vfs::FileSystem> VFS,

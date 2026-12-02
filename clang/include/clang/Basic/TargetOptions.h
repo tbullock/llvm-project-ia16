@@ -41,6 +41,12 @@ public:
   /// If given, the unit to use for floating point math.
   std::string FPMath;
 
+  /// IA-16 runtime policy. Empty is the unchanged software default.
+  std::string IA16FPPolicy;
+
+  /// Explicit checked runtime identity for native and LTO production.
+  std::string IA16RuntimeIdentity;
+
   /// If given, the name of the target ABI to use.
   std::string ABI;
 

@@ -27,6 +27,7 @@
 #include "clang/AST/OSLog.h"
 #include "clang/AST/StmtVisitor.h"
 #include "clang/Basic/DiagnosticFrontend.h"
+#include "clang/Basic/TargetBuiltins.h"
 #include "clang/Basic/TargetInfo.h"
 #include "clang/CodeGenUtils/TargetUtils.h"
 #include "llvm/ADT/APFloat.h"
@@ -87,6 +88,54 @@ static Value *EmitTargetArchBuiltinExpr(CodeGenFunction *CGF,
     return nullptr;
 
   switch (Arch) {
+  case llvm::Triple::ia16: {
+    auto ReadSegment = [&](StringRef Register) -> Value * {
+      auto *FT = llvm::FunctionType::get(CGF->Int16Ty, false);
+      auto *Asm = llvm::InlineAsm::get(FT, ("movw %" + Register + ", $0").str(),
+                                       "=r", true);
+      return CGF->Builder.CreateCall(Asm);
+    };
+    switch (BuiltinID) {
+    case IA16::BI__builtin_ia16_selector:
+      return CGF->EmitScalarExpr(E->getArg(0));
+    case IA16::BI__builtin_ia16_near_data_segment:
+      return ReadSegment("ds");
+    case IA16::BI__builtin_ia16_ss:
+      return ReadSegment("ss");
+    case IA16::BI__builtin_ia16_cs:
+      return ReadSegment("cs");
+    case IA16::BI__builtin_ia16_make_far: {
+      Value *Segment = CGF->EmitScalarExpr(E->getArg(0));
+      Value *Offset = CGF->EmitScalarExpr(E->getArg(1));
+      Segment = CGF->Builder.CreateZExt(Segment, CGF->Int32Ty);
+      Offset = CGF->Builder.CreateZExt(Offset, CGF->Int32Ty);
+      Value *Bits =
+          CGF->Builder.CreateOr(CGF->Builder.CreateShl(Segment, 16), Offset);
+      return CGF->Builder.CreateIntToPtr(Bits, CGF->ConvertType(E->getType()));
+    }
+    case IA16::BI__builtin_ia16_make_near:
+      return CGF->Builder.CreateIntToPtr(CGF->EmitScalarExpr(E->getArg(0)),
+                                         CGF->ConvertType(E->getType()));
+    case IA16::BI__builtin_ia16_FP_OFF:
+    case IA16::BI__builtin_ia16_FP_SEG: {
+      Value *Pointer = CGF->EmitScalarExpr(E->getArg(0));
+      unsigned AS = Pointer->getType()->getPointerAddressSpace();
+      bool Far = AS == 1 || AS == 2 || AS == 5;
+      if (BuiltinID == IA16::BI__builtin_ia16_FP_SEG && !Far)
+        return ReadSegment(AS == 4 ? "cs" : AS == 3 ? "ss" : "ds");
+      Value *Bits = CGF->Builder.CreatePtrToInt(Pointer, Far ? CGF->Int32Ty
+                                                             : CGF->Int16Ty);
+      if (BuiltinID == IA16::BI__builtin_ia16_FP_SEG)
+        Bits = CGF->Builder.CreateLShr(Bits, 16);
+      if (AS == 2 && CGF->getTarget().hasFeature("protected-huge") &&
+          BuiltinID == IA16::BI__builtin_ia16_FP_SEG)
+        Bits = CGF->Builder.CreateShl(Bits, 4);
+      return CGF->Builder.CreateTruncOrBitCast(Bits, CGF->Int16Ty);
+    }
+    default:
+      return nullptr;
+    }
+  }
   case llvm::Triple::arm:
   case llvm::Triple::armeb:
   case llvm::Triple::thumb:
@@ -5263,6 +5312,7 @@ RValue CodeGenFunction::EmitBuiltinExpr(const GlobalDecl GD, unsigned BuiltinID,
         CGM.getContext()
             .toCharUnitsFromBits(TI.getSuitableAlign())
             .getAsAlign();
+    EmitIA16AllocationGuard(Builder.getInt8Ty(), Size);
     AllocaInst *AI = Builder.CreateAlloca(Builder.getInt8Ty(), Size);
     AI->setAlignment(SuitableAlignmentInBytes);
     if (BuiltinID != Builtin::BI__builtin_alloca_uninitialized)
@@ -5284,6 +5334,7 @@ RValue CodeGenFunction::EmitBuiltinExpr(const GlobalDecl GD, unsigned BuiltinID,
     unsigned AlignmentInBits = AlignmentInBitsCI->getZExtValue();
     const Align AlignmentInBytes =
         CGM.getContext().toCharUnitsFromBits(AlignmentInBits).getAsAlign();
+    EmitIA16AllocationGuard(Builder.getInt8Ty(), Size);
     AllocaInst *AI = Builder.CreateAlloca(Builder.getInt8Ty(), Size);
     AI->setAlignment(AlignmentInBytes);
     if (BuiltinID != Builtin::BI__builtin_alloca_with_align_uninitialized)

@@ -5610,6 +5610,14 @@ def mbig_endian : Flag<["-"], "mbig-endian">, Group<m_Group>,
 def EB : Flag<["-"], "EB">, Alias<mbig_endian>;
 def m16 : Flag<["-"], "m16">, Group<m_Group>, Flags<[NoXarchOption]>,
   Visibility<[ClangOption, CLOption, DXCOption]>;
+def mia16_fp_EQ : Joined<["-"], "mia16-fp=">, Group<m_Group>,
+  Visibility<[ClangOption, CC1Option]>, Values<"soft,auto,required">,
+  HelpText<"Select IA-16 runtime floating-point policy (default: soft)">,
+  MarshallingInfoString<TargetOpts<"IA16FPPolicy">>;
+def mia16_runtime_EQ : Joined<["-"], "mia16-runtime=">, Group<m_Group>,
+  Visibility<[ClangOption, CC1Option]>,
+  HelpText<"Record a checked IA-16 protected software runtime identity">,
+  MarshallingInfoString<TargetOpts<"IA16RuntimeIdentity">>;
 def m32 : Flag<["-"], "m32">, Group<m_Group>, Flags<[NoXarchOption]>,
   Visibility<[ClangOption, CLOption, DXCOption, FlangOption]>;
 def maix32 : Flag<["-"], "maix32">, Group<m_Group>, Flags<[NoXarchOption]>,
@@ -5697,6 +5705,12 @@ def inline_asm_EQ : Joined<["-"], "inline-asm=">, Group<m_Group>,
 def mcmodel_EQ : Joined<["-"], "mcmodel=">, Group<m_Group>,
   Visibility<[ClangOption, CC1Option, FlangOption, FC1Option]>,
   MarshallingInfoString<TargetOpts<"CodeModel">, [{"default"}]>;
+def mprotected_mode : Flag<["-"], "mprotected-mode">, Group<m_Group>,
+  Flags<[TargetSpecific]>, Visibility<[ClangOption]>,
+  HelpText<"Use 80286 protected-mode selector semantics">;
+def mreal_mode : Flag<["-"], "mreal-mode">, Group<m_Group>,
+  Flags<[TargetSpecific]>, Visibility<[ClangOption]>,
+  HelpText<"Use real-mode segment semantics (IA-16 default)">;
 def mlarge_data_threshold_EQ : Joined<["-"], "mlarge-data-threshold=">, Group<m_Group>,
   Flags<[TargetSpecific]>, Visibility<[ClangOption, CC1Option,FlangOption, FC1Option]>,
   MarshallingInfoInt<TargetOpts<"LargeDataThreshold">, "0">;
@@ -6739,7 +6753,7 @@ def module_file_info : Flag<["-"], "module-file-info">, Flags<[]>,
 def mthumb : Flag<["-"], "mthumb">, Group<m_Group>;
 def mtune_EQ : Joined<["-"], "mtune=">, Group<m_Group>,
   Visibility<[ClangOption, FlangOption]>,
-  HelpText<"Only supported on AArch64, PowerPC, RISC-V, SPARC, SystemZ, and X86">;
+  HelpText<"Only supported on AArch64, IA-16, PowerPC, RISC-V, SPARC, SystemZ, and X86">;
 def multi_lib_config : Joined<["-", "--"], "multi-lib-config=">,
   HelpText<"Path to the YAML configuration file to be used for multilib selection">,
   MetaVarName<"<file>">;

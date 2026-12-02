@@ -16,6 +16,7 @@
 #include "Arch/Sparc.h"
 #include "Arch/SystemZ.h"
 #include "Hexagon.h"
+#include "IA16.h"
 #include "PS4CPU.h"
 #include "ToolChains/Cuda.h"
 #include "clang/Basic/CLWarnings.h"
@@ -1662,6 +1663,10 @@ void Clang::RenderTargetOptions(const llvm::Triple &EffectiveTriple,
     AddSystemZTargetArgs(Args, CmdArgs);
     break;
 
+  case llvm::Triple::ia16:
+    AddIA16TargetArgs(Args, CmdArgs);
+    break;
+
   case llvm::Triple::x86:
   case llvm::Triple::x86_64:
     AddX86TargetArgs(Args, CmdArgs);
@@ -2317,6 +2322,40 @@ void Clang::AddX86TargetArgs(const ArgList &Args,
   if (!TuneCPU.empty()) {
     CmdArgs.push_back("-tune-cpu");
     CmdArgs.push_back(Args.MakeArgString(TuneCPU));
+  }
+}
+
+void Clang::AddIA16TargetArgs(const ArgList &Args,
+                              ArgStringList &CmdArgs) const {
+  StringRef FPPolicy = Args.getLastArgValue(options::OPT_mia16_fp_EQ, "soft");
+  CmdArgs.push_back(Args.MakeArgString("-mia16-fp=" + FPPolicy));
+  Args.AddLastArg(CmdArgs, options::OPT_mia16_runtime_EQ);
+  if (const Arg *A = Args.getLastArg(options::OPT_mcmodel_EQ)) {
+    StringRef Model =
+        StringRef(A->getValue()) == "default" ? "small" : A->getValue();
+    if (llvm::is_contained(
+            {"tiny", "small", "medium", "compact", "large", "huge"}, Model)) {
+      CmdArgs.push_back("-target-abi");
+      const Arg *Mode = Args.getLastArg(options::OPT_mprotected_mode,
+                                        options::OPT_mreal_mode);
+      CmdArgs.push_back(Args.MakeArgString(
+          Model == "huge" && Mode &&
+                  Mode->getOption().matches(options::OPT_mprotected_mode)
+              ? StringRef("huge-pm")
+              : Model));
+    }
+  }
+  if (const Arg *A = Args.getLastArg(options::OPT_mtune_EQ)) {
+    CmdArgs.push_back("-tune-cpu");
+    CmdArgs.push_back(Args.MakeArgString(A->getValue()));
+  }
+
+  if (const Arg *A = Args.getLastArg(options::OPT_mprotected_mode,
+                                     options::OPT_mreal_mode)) {
+    CmdArgs.push_back("-target-feature");
+    CmdArgs.push_back(A->getOption().matches(options::OPT_mprotected_mode)
+                          ? "+protected-mode"
+                          : "-protected-mode");
   }
 }
 
@@ -6542,6 +6581,13 @@ void Clang::ConstructJob(Compilation &C, const JobAction &JA,
 
   // Add clang-cl arguments.
   types::ID InputType = Input.getType();
+  // The IA-16 hosted identity is a preprocessing input. Saved/preprocessed C
+  // already contains the expanded note; reinjecting it into .i parses raw
+  // header macros as C and breaks the ordinary -save-temps pipeline.
+  if (Triple.getArch() == llvm::Triple::ia16 &&
+      types::getPreprocessedType(InputType) != types::TY_INVALID)
+    static_cast<const toolchains::IA16ToolChain &>(TC).addRuntimeIdentity(
+        Args, CmdArgs);
   if (D.IsCLMode())
     AddClangCLArgs(Args, InputType, CmdArgs);
 
@@ -7642,9 +7688,11 @@ void Clang::ConstructJob(Compilation &C, const JobAction &JA,
                        (RTTIMode == ToolChain::RM_Disabled)))
     CmdArgs.push_back("-fno-rtti");
 
-  // -fshort-enums=0 is default for all architectures except Hexagon and z/OS.
+  // IA-16, Hexagon, and z/OS default to the smallest fitting enum type.
   if (Args.hasFlag(options::OPT_fshort_enums, options::OPT_fno_short_enums,
-                   TC.getArch() == llvm::Triple::hexagon || Triple.isOSzOS()))
+                   TC.getArch() == llvm::Triple::ia16 ||
+                       TC.getArch() == llvm::Triple::hexagon ||
+                       Triple.isOSzOS()))
     CmdArgs.push_back("-fshort-enums");
 
   RenderCharacterOptions(Args, AuxTriple ? *AuxTriple : RawTriple, CmdArgs);

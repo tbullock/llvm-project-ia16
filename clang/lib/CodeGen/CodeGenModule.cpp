@@ -229,6 +229,9 @@ createTargetCodeGenInfo(CodeGenModule &CGM) {
   case llvm::Triple::msp430:
     return createMSP430TargetCodeGenInfo(CGM);
 
+  case llvm::Triple::ia16:
+    return createIA16TargetCodeGenInfo(CGM);
+
   case llvm::Triple::riscv32:
   case llvm::Triple::riscv64:
   case llvm::Triple::riscv32be:
@@ -1593,8 +1596,9 @@ void CodeGenModule::Release() {
   // names. Other targets have no apparent need for the ABI name, but set a
   // non-empty value.
   if (StringRef ABIStr = Target.getABI();
-      !ABIStr.empty() && (T.isARM() || T.isThumb() || T.isRISCV() ||
-                          T.isPPC() || T.isLoongArch() || T.isWasm())) {
+      !ABIStr.empty() &&
+      (T.isARM() || T.isThumb() || T.isRISCV() || T.isPPC() ||
+       T.isLoongArch() || T.isWasm() || T.getArch() == llvm::Triple::ia16)) {
     getModule().addModuleFlag(llvm::Module::Error, "target-abi",
                               llvm::MDString::get(VMContext, ABIStr));
   }
@@ -1950,14 +1954,46 @@ void CodeGenModule::Release() {
       getModule().setPIELevel(static_cast<llvm::PIELevel::Level>(PLevel));
   }
 
+  if (getTriple().getArch() == llvm::Triple::ia16) {
+    StringRef FPPolicy = Context.getTargetInfo().getTargetOpts().IA16FPPolicy;
+    StringRef RuntimeIdentity =
+        Context.getTargetInfo().getTargetOpts().IA16RuntimeIdentity;
+    if ((!FPPolicy.empty() && FPPolicy != "soft") || !RuntimeIdentity.empty())
+      getModule().addModuleFlag(
+          llvm::Module::Error, "ia16-fp-policy",
+          llvm::MDString::get(getLLVMContext(),
+                              FPPolicy.empty() ? "soft" : FPPolicy));
+    if (!RuntimeIdentity.empty())
+      getModule().addModuleFlag(
+          llvm::Module::Error, "ia16-runtime-identity",
+          llvm::MDString::get(getLLVMContext(), RuntimeIdentity));
+  }
+
   if (getCodeGenOpts().CodeModel.size() > 0) {
+    if (getTriple().getArch() == llvm::Triple::ia16) {
+      StringRef IA16Model = getCodeGenOpts().CodeModel;
+      if (IA16Model.empty() || IA16Model == "default")
+        IA16Model = "small";
+      getModule().addModuleFlag(
+          llvm::Module::Error, "ia16-memory-model",
+          llvm::MDString::get(getLLVMContext(), IA16Model));
+      getModule().addModuleFlag(
+          llvm::Module::Error, "ia16-abi-version",
+          Context.getTargetInfo().hasFeature("protected-huge") ? 0x000600
+                                                               : 0x000500);
+      getModule().addModuleFlag(
+          llvm::Module::Error, "ia16-protected-mode",
+          Context.getTargetInfo().hasFeature("protected-mode") ? 1 : 0);
+    }
     unsigned CM = llvm::StringSwitch<unsigned>(getCodeGenOpts().CodeModel)
-                  .Case("tiny", llvm::CodeModel::Tiny)
-                  .Case("small", llvm::CodeModel::Small)
-                  .Case("kernel", llvm::CodeModel::Kernel)
-                  .Case("medium", llvm::CodeModel::Medium)
-                  .Case("large", llvm::CodeModel::Large)
-                  .Default(~0u);
+                      .Case("tiny", llvm::CodeModel::Tiny)
+                      .Case("small", llvm::CodeModel::Small)
+                      .Case("kernel", llvm::CodeModel::Kernel)
+                      .Case("medium", llvm::CodeModel::Medium)
+                      .Case("compact", llvm::CodeModel::Small)
+                      .Case("large", llvm::CodeModel::Large)
+                      .Case("huge", llvm::CodeModel::Large)
+                      .Default(~0u);
     if (CM != ~0u) {
       llvm::CodeModel::Model codeModel = static_cast<llvm::CodeModel::Model>(CM);
       getModule().setCodeModel(codeModel);
@@ -2619,7 +2655,7 @@ static std::string getMangledNameImpl(CodeGenModule &CGM, GlobalDecl GD,
     assert(II && "Attempt to mangle unnamed decl.");
     const auto *FD = dyn_cast<FunctionDecl>(ND);
 
-    if (FD &&
+    if (FD && CGM.getTriple().getArch() != llvm::Triple::ia16 &&
         FD->getType()->castAs<FunctionType>()->getCallConv() == CC_X86RegCall) {
       if (CGM.getLangOpts().RegCall4)
         Out << "__regcall4__" << II->getName();
@@ -5860,8 +5896,14 @@ llvm::Constant *CodeGenModule::GetOrCreateLLVMFunction(
     IsIncompleteFunction = true;
   }
 
+  unsigned FunctionAS = getDataLayout().getProgramAddressSpace();
+  if (getTriple().getArch() == llvm::Triple::ia16) {
+    FunctionAS = getTarget().getDefaultCodeAddressSpace();
+    if (const auto *FD = dyn_cast_or_null<FunctionDecl>(D))
+      FunctionAS = getTypes().getTargetAddressSpace(FD->getType());
+  }
   llvm::Function *F =
-      llvm::Function::Create(FTy, llvm::Function::ExternalLinkage,
+      llvm::Function::Create(FTy, llvm::Function::ExternalLinkage, FunctionAS,
                              Entry ? StringRef() : MangledName, &getModule());
 
   // Store the declaration associated with this function so it is potentially
@@ -7260,8 +7302,13 @@ void CodeGenModule::EmitAliasDefinition(GlobalDecl GD) {
                                       /*ForVTable=*/false);
     LT = getFunctionLinkage(GD);
   } else {
-    Aliasee = GetOrCreateLLVMGlobal(AA->getAliasee(), DeclTy, LangAS::Default,
-                                    /*D=*/nullptr);
+    LangAS AliasAS = LangAS::Default;
+    const VarDecl *AliasDecl = nullptr;
+    if (getTriple().getArch() == llvm::Triple::ia16)
+      if ((AliasDecl = dyn_cast<VarDecl>(D)))
+        AliasAS = AliasDecl->getType().getAddressSpace();
+    Aliasee =
+        GetOrCreateLLVMGlobal(AA->getAliasee(), DeclTy, AliasAS, AliasDecl);
     if (const auto *VD = dyn_cast<VarDecl>(GD.getDecl()))
       LT = getLLVMLinkageVarDefinition(VD);
     else

@@ -9,6 +9,8 @@
 let Component = "Driver" in {
 
 def err_drv_no_such_file : Error<"no such file or directory: '%0'">;
+def err_drv_ia16_missing_runtime_root : Error<
+  "IA-16 hosted DOS compilation requires a nonempty rt1 sysroot; use '--sysroot' or '-ffreestanding'">;
 def err_drv_no_such_file_with_suggestion : Error<
   "no such file or directory: '%0'; did you mean '%1'?">;
 def err_drv_unsupported_opt : Error<"unsupported option '%0'">;

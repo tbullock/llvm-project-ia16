@@ -99,6 +99,36 @@ static llvm::StringRef GetUBSanTrapForHandler(SanitizerHandler ID) {
   llvm_unreachable("unhandled switch case");
 }
 
+// Preserve the source object bound through IPO, which may otherwise split or
+// discard an oversized VLA before the backend's stack-capacity guard runs.
+void CodeGenFunction::EmitIA16AllocationGuard(llvm::Type *Ty,
+                                              llvm::Value *Count) {
+  if (!Count || isa<llvm::ConstantInt>(Count) ||
+      getTarget().getTriple().getArch() != llvm::Triple::ia16)
+    return;
+  uint64_t Bytes = CGM.getDataLayout().getTypeAllocSize(Ty).getFixedValue();
+  if (!Bytes)
+    return;
+  llvm::Value *WideCount = Builder.CreateZExtOrTrunc(Count, Int64Ty);
+  llvm::BasicBlock *Failure = createBasicBlock("allocation.invalid");
+  llvm::BasicBlock *Valid = createBasicBlock("allocation.valid");
+  Builder.CreateCondBr(
+      Builder.CreateICmpUGT(WideCount,
+                            llvm::ConstantInt::get(Int64Ty, 32767 / Bytes)),
+      Failure, Valid);
+  EmitBlock(Failure);
+  llvm::FunctionType *FT = llvm::FunctionType::get(
+      VoidTy, {Int64Ty, Int64Ty, Int16Ty, Int16Ty}, false);
+  llvm::FunctionCallee Guard =
+      CGM.CreateRuntimeFunction(FT, "__ia16_check_stack_extent");
+  EmitNounwindRuntimeCall(Guard,
+                          {WideCount, llvm::ConstantInt::get(Int64Ty, Bytes),
+                           Builder.getInt16(2), Builder.getInt16(6)});
+  // An out-of-domain product cannot return through the existing runtime hook.
+  Builder.CreateUnreachable();
+  EmitBlock(Valid);
+}
+
 /// CreateTempAlloca - This creates a alloca and inserts it into the entry
 /// block.
 RawAddress
@@ -156,6 +186,7 @@ RawAddress CodeGenFunction::CreateTempAlloca(llvm::Type *Ty, LangAS DestLangAS,
 llvm::AllocaInst *CodeGenFunction::CreateTempAlloca(llvm::Type *Ty,
                                                     const Twine &Name,
                                                     llvm::Value *ArraySize) {
+  EmitIA16AllocationGuard(Ty, ArraySize);
   llvm::AllocaInst *Alloca;
   if (ArraySize)
     Alloca = Builder.CreateAlloca(Ty, ArraySize, Name);
@@ -4834,6 +4865,11 @@ static llvm::Value *emitArraySubscriptGEP(CodeGenFunction &CGF,
                                           bool signedIndices,
                                           SourceLocation loc,
                                     const llvm::Twine &name = "arrayidx") {
+  if (CGF.CGM.getTriple().getArch() == llvm::Triple::ia16 &&
+      cast<llvm::PointerType>(ptr->getType())->getAddressSpace() == 2)
+    return CGF.EmitCheckedInBoundsGEP(elemType, ptr, indices, signedIndices,
+                                      CodeGenFunction::NotSubtraction, loc,
+                                      name);
   if (inbounds && CGF.getLangOpts().EmitLogicalPointer)
     return CGF.Builder.CreateStructuredGEP(elemType, ptr, indices);
 
@@ -4853,6 +4889,11 @@ static Address emitArraySubscriptGEP(CodeGenFunction &CGF, Address addr,
                                      bool signedIndices, SourceLocation loc,
                                      CharUnits align,
                                      const llvm::Twine &name = "arrayidx") {
+  if (CGF.CGM.getTriple().getArch() == llvm::Triple::ia16 &&
+      addr.getAddressSpace() == 2)
+    return CGF.EmitCheckedInBoundsGEP(addr, indices, elementType, signedIndices,
+                                      CodeGenFunction::NotSubtraction, loc,
+                                      align, name);
   if (inbounds && CGF.getLangOpts().EmitLogicalPointer)
     return RawAddress(CGF.Builder.CreateStructuredGEP(arrayType,
                                                       addr.emitRawPointer(CGF),

@@ -22,6 +22,7 @@
 #include "Targets/CSKY.h"
 #include "Targets/DirectX.h"
 #include "Targets/Hexagon.h"
+#include "Targets/IA16.h"
 #include "Targets/Lanai.h"
 #include "Targets/LoongArch.h"
 #include "Targets/M68k.h"
@@ -285,6 +286,9 @@ std::unique_ptr<TargetInfo> AllocateTarget(const llvm::Triple &Triple,
 
   case llvm::Triple::msp430:
     return std::make_unique<MSP430TargetInfo>(Triple, Opts);
+
+  case llvm::Triple::ia16:
+    return std::make_unique<IA16TargetInfo>(Triple, Opts);
 
   case llvm::Triple::mips:
     switch (os) {
@@ -880,6 +884,23 @@ TargetInfo *TargetInfo::CreateTargetInfo(DiagnosticsEngine &Diags,
   // Set the target ABI if specified.
   if (!Opts->ABI.empty() && !Target->setABI(Opts->ABI)) {
     Diags.Report(diag::err_target_unknown_abi) << Opts->ABI;
+    return nullptr;
+  }
+
+  if (!Opts->IA16FPPolicy.empty() && Triple.getArch() != llvm::Triple::ia16) {
+    unsigned ID =
+        Diags.getCustomDiagID(DiagnosticsEngine::Error,
+                              "option '-mia16-fp=' requires an IA-16 target");
+    Diags.Report(ID);
+    return nullptr;
+  }
+
+  if (!Opts->IA16RuntimeIdentity.empty() &&
+      Triple.getArch() != llvm::Triple::ia16) {
+    unsigned ID = Diags.getCustomDiagID(
+        DiagnosticsEngine::Error,
+        "option '-mia16-runtime=' requires an IA-16 target");
+    Diags.Report(ID);
     return nullptr;
   }
 

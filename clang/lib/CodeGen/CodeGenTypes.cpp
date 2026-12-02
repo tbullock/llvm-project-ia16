@@ -503,8 +503,13 @@ llvm::Type *CodeGenTypes::ConvertType(QualType T) {
       break;
 
     case BuiltinType::NullPtr:
-      // Model std::nullptr_t as i8*
-      ResultType = llvm::PointerType::getUnqual(getLLVMContext());
+      // IA16 nullptr_t has the representation of the model's default data
+      // pointer, matching its AST size/alignment and null void* encoding.
+      ResultType = llvm::PointerType::get(
+          getLLVMContext(),
+          Context.getTargetInfo().getTriple().getArch() == llvm::Triple::ia16
+              ? Context.getTargetAddressSpace(LangAS::Default)
+              : 0);
       break;
 
     case BuiltinType::MetaInfo:
@@ -942,6 +947,9 @@ bool CodeGenTypes::isZeroInitializable(const RecordDecl *RD) {
 }
 
 unsigned CodeGenTypes::getTargetAddressSpace(QualType T) const {
+  if (T->isFunctionType() && !T.hasAddressSpace() &&
+      getContext().getTargetInfo().getTriple().getArch() == llvm::Triple::ia16)
+    return getContext().getTargetInfo().getDefaultCodeAddressSpace();
   // Return the address space for the type. If the type is a
   // function type without an address space qualifier, the
   // program address space is used. Otherwise, the target picks

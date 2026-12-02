@@ -5585,6 +5585,20 @@ CGDebugInfo::EmitTypeForVarWithBlocksAttr(const VarDecl *VD,
           WrappedTy};
 }
 
+// A saved sret pointer has its source representation width. IA16 ELF debug
+// addresses instead include both selector and offset, even for near pointers.
+static void appendSavedPointerDeref(CodeGenModule &CGM, llvm::Value *Storage,
+                                    SmallVectorImpl<uint64_t> &Expr) {
+  if (CGM.getTarget().getTriple().getArch() == llvm::Triple::ia16) {
+    auto *Slot = cast<llvm::AllocaInst>(Storage->stripPointerCasts());
+    auto *PointerTy = cast<llvm::PointerType>(Slot->getAllocatedType());
+    Expr.push_back(llvm::dwarf::DW_OP_deref_size);
+    Expr.push_back(CGM.getDataLayout().getPointerTypeSize(PointerTy));
+  } else {
+    Expr.push_back(llvm::dwarf::DW_OP_deref);
+  }
+}
+
 llvm::DILocalVariable *CGDebugInfo::EmitDeclare(const VarDecl *VD,
                                                 llvm::Value *Storage,
                                                 std::optional<unsigned> ArgNo,
@@ -5711,7 +5725,12 @@ llvm::DILocalVariable *CGDebugInfo::EmitDeclare(const VarDecl *VD,
   if (UsePointerValue) {
     assert(!llvm::is_contained(Expr, llvm::dwarf::DW_OP_deref) &&
            "Debug info already contains DW_OP_deref.");
-    Expr.push_back(llvm::dwarf::DW_OP_deref);
+    appendSavedPointerDeref(CGM, Storage, Expr);
+    // Keep the declaration attached to the actual stack slot so promotion
+    // can follow its store, rather than leaving it on a dead address-space
+    // cast of that slot.
+    if (CGM.getTarget().getTriple().getArch() == llvm::Triple::ia16)
+      Storage = Storage->stripPointerCasts();
   }
 
   // Create the descriptor for the variable.
@@ -5808,7 +5827,12 @@ llvm::DILocalVariable *CGDebugInfo::EmitDeclare(const BindingDecl *BD,
   if (UsePointerValue) {
     assert(!llvm::is_contained(Expr, llvm::dwarf::DW_OP_deref) &&
            "Debug info already contains DW_OP_deref.");
-    Expr.push_back(llvm::dwarf::DW_OP_deref);
+    appendSavedPointerDeref(CGM, Storage, Expr);
+    // Keep the declaration attached to the actual stack slot so promotion
+    // can follow its store, rather than leaving it on a dead address-space
+    // cast of that slot.
+    if (CGM.getTarget().getTriple().getArch() == llvm::Triple::ia16)
+      Storage = Storage->stripPointerCasts();
   }
 
   unsigned Line = getLineNumber(BD->getLocation());

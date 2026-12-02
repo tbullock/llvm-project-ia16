@@ -1403,6 +1403,24 @@ namespace {
     }
   };
 
+  // Symbolic pointers retain object-relative byte offsets. Only unbased
+  // IA-16 real-mode pointers store absolute segment:offset encodings.
+  static unsigned getIA16RealModeAddressSpace(ASTContext &Ctx,
+                                              QualType Pointee) {
+    if (Ctx.getTargetInfo().getTriple().getArch() != llvm::Triple::ia16 ||
+        Ctx.getTargetInfo().hasFeature("protected-mode"))
+      return ~0U;
+    return Ctx.getTargetAddressSpace(Pointee.getAddressSpace());
+  }
+
+  static uint64_t decodeIA16RealPointer(uint64_t Bits) {
+    return ((Bits >> 16) & 0xffff) * 16 + (Bits & 0xffff);
+  }
+
+  static uint64_t encodeIA16HugePointer(uint64_t Linear) {
+    return ((Linear >> 4) << 16) | (Linear & 15);
+  }
+
   struct LValue {
     APValue::LValueBase Base;
     CharUnits Offset;
@@ -1588,6 +1606,29 @@ namespace {
         clearIsNullPointer();
     }
   };
+
+  static bool adjustIA16HugePhysicalOffset(EvalInfo &Info, const Expr *E,
+                                           uint64_t Bits, const APInt &Delta,
+                                           uint64_t &Encoded) {
+    APInt Linear =
+        APInt(128, decodeIA16RealPointer(Bits)) + Delta.sextOrTrunc(128);
+    // Never fold an out-of-range physical address into a valid/null encoding.
+    if (Linear.isNegative() || Linear.ugt(0xfffff)) {
+      Info.FFDiag(E, diag::note_constexpr_pointer_arith_unspecified);
+      return false;
+    }
+    Encoded = encodeIA16HugePointer(Linear.getZExtValue());
+    return true;
+  }
+
+  static CharUnits getPointerByteOffset(ASTContext &Ctx, const LValue &Value,
+                                        QualType PointerTy) {
+    unsigned AS = getIA16RealModeAddressSpace(Ctx, PointerTy->getPointeeType());
+    if (!Value.Base && (AS == 1 || AS == 2))
+      return CharUnits::fromQuantity(
+          decodeIA16RealPointer(Value.Offset.getQuantity()));
+    return Value.Offset;
+  }
 
   struct MemberPtr {
     MemberPtr() {}
@@ -3361,7 +3402,20 @@ static bool HandleLValueMember(EvalInfo &Info, const Expr *E, LValue &LVal,
 
   unsigned I = FD->getFieldIndex();
   LVal.addDecl(Info, E, FD);
-  LVal.adjustOffset(Info.Ctx.toCharUnitsFromBits(RL->getFieldOffset(I)));
+  CharUnits MemberOffset = Info.Ctx.toCharUnitsFromBits(RL->getFieldOffset(I));
+  if (!LVal.Base && getIA16RealModeAddressSpace(Info.Ctx, E->getType()) == 2) {
+    uint64_t Encoded;
+    if (!adjustIA16HugePhysicalOffset(Info, E, LVal.Offset.getQuantity(),
+                                      APInt(128, MemberOffset.getQuantity()),
+                                      Encoded))
+      return false;
+    LVal.Offset = CharUnits::fromQuantity(
+        decodeIA16RealPointer(LVal.Offset.getQuantity()));
+    LVal.adjustOffset(MemberOffset);
+    LVal.Offset = CharUnits::fromQuantity(Encoded);
+  } else {
+    LVal.adjustOffset(MemberOffset);
+  }
   return true;
 }
 
@@ -3422,7 +3476,23 @@ static bool HandleLValueArrayAdjustment(EvalInfo &Info, const Expr *E,
   if (!HandleSizeof(Info, E->getExprLoc(), EltTy, SizeOfPointee))
     return false;
 
-  LVal.adjustOffsetAndIndex(Info, E, Adjustment, SizeOfPointee);
+  if (!LVal.Base && getIA16RealModeAddressSpace(Info.Ctx, EltTy) == 2) {
+    uint64_t Linear = decodeIA16RealPointer(LVal.Offset.getQuantity());
+    // Check before folding: wrapping an invalid physical address into null
+    // would conceal a static range error. Widen before scaling the index.
+    APInt Index = Adjustment.isSigned() ? Adjustment.sextOrTrunc(128)
+                                        : Adjustment.zextOrTrunc(128);
+    uint64_t Encoded;
+    if (!adjustIA16HugePhysicalOffset(
+            Info, E, LVal.Offset.getQuantity(),
+            Index * APInt(128, SizeOfPointee.getQuantity()), Encoded))
+      return false;
+    LVal.Offset = CharUnits::fromQuantity(Linear);
+    LVal.adjustOffsetAndIndex(Info, E, Adjustment, SizeOfPointee);
+    LVal.Offset = CharUnits::fromQuantity(Encoded);
+  } else {
+    LVal.adjustOffsetAndIndex(Info, E, Adjustment, SizeOfPointee);
+  }
   return true;
 }
 
@@ -10512,8 +10582,20 @@ bool PointerExprEvaluator::VisitCastExpr(const CastExpr *E) {
         Result.Designator.setInvalid();
       }
     }
-    if (E->getCastKind() == CK_AddressSpaceConversion && Result.IsNullPtr)
-      ZeroInitialization(E);
+    if (E->getCastKind() == CK_AddressSpaceConversion) {
+      if (Result.IsNullPtr) {
+        ZeroInitialization(E);
+      } else if (!Result.Base &&
+                 getIA16RealModeAddressSpace(
+                     Info.Ctx, E->getType()->getPointeeType()) == 2 &&
+                 getIA16RealModeAddressSpace(
+                     Info.Ctx, SubExpr->getType()->getPointeeType()) == 1) {
+        uint64_t Linear = decodeIA16RealPointer(Result.Offset.getQuantity());
+        if (Linear <= 0xfffff)
+          Result.Offset =
+              CharUnits::fromQuantity(encodeIA16HugePointer(Linear));
+      }
+    }
     return true;
 
   case CK_DerivedToBase:
@@ -10557,6 +10639,14 @@ bool PointerExprEvaluator::VisitCastExpr(const CastExpr *E) {
     if (Value.isInt()) {
       unsigned Size = Info.Ctx.getTypeSize(E->getType());
       uint64_t N = Value.getInt().extOrTrunc(Size).getZExtValue();
+      if (getIA16RealModeAddressSpace(Info.Ctx,
+                                      E->getType()->getPointeeType()) == 2) {
+        uint64_t Linear = decodeIA16RealPointer(N);
+        // Leave invalid static encodings intact for the target's existing
+        // out-of-range diagnostic rather than silently wrapping them.
+        if (Linear <= 0xfffff)
+          N = encodeIA16HugePointer(Linear);
+      }
       if (N == Info.Ctx.getTargetNullPointerValue(E->getType())) {
         Result.setNull(Info.Ctx, E->getType());
       } else {
@@ -19779,8 +19869,8 @@ EvaluateComparisonBinaryOperator(EvalInfo &Info, const BinaryOperator *E,
       return Success(CmpResult::Unequal, E);
     }
 
-    CharUnits LHSOffset = LHSValue.getLValueOffset();
-    CharUnits RHSOffset = RHSValue.getLValueOffset();
+    CharUnits LHSOffset = getPointerByteOffset(Info.Ctx, LHSValue, LHSTy);
+    CharUnits RHSOffset = getPointerByteOffset(Info.Ctx, RHSValue, RHSTy);
 
     SubobjectDesignator &LHSDesignator = LHSValue.getLValueDesignator();
     SubobjectDesignator &RHSDesignator = RHSValue.getLValueDesignator();
@@ -20102,8 +20192,8 @@ bool IntExprEvaluator::VisitBinaryOperator(const BinaryOperator *E) {
         return Error(E);
       return Success(APValue(LHSAddrExpr, RHSAddrExpr), E);
     }
-    CharUnits LHSOffset = LHSValue.getLValueOffset();
-    CharUnits RHSOffset = RHSValue.getLValueOffset();
+    CharUnits LHSOffset = getPointerByteOffset(Info.Ctx, LHSValue, LHSTy);
+    CharUnits RHSOffset = getPointerByteOffset(Info.Ctx, RHSValue, RHSTy);
 
     SubobjectDesignator &LHSDesignator = LHSValue.getLValueDesignator();
     SubobjectDesignator &RHSDesignator = RHSValue.getLValueDesignator();

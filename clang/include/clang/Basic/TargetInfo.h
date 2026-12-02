@@ -1726,6 +1726,9 @@ public:
     return nullptr;
   }
 
+  /// Default source function address space on targets with segmented code.
+  virtual unsigned getDefaultCodeAddressSpace() const { return 0; }
+
   const LangASMap &getAddressSpaceMap() const { return *AddrSpaceMap; }
   unsigned getTargetAddressSpace(LangAS AS) const {
     if (isTargetAddressSpace(AS))

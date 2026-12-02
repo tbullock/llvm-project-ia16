@@ -4919,6 +4919,9 @@ void Sema::AddAlignedAttr(Decl *D, const AttributeCommonInfo &CI, Expr *E,
     return;
 
   uint64_t MaximumAlignment = Sema::MaximumAlignment;
+  if (Context.getTargetInfo().hasFeature("protected-huge") &&
+      !isa<FunctionDecl>(D))
+    MaximumAlignment = std::min(MaximumAlignment, uint64_t(16));
   if (Context.getTargetInfo().getTriple().isOSBinFormatCOFF())
     MaximumAlignment = std::min(MaximumAlignment, uint64_t(8192));
   if (Alignment > MaximumAlignment) {
@@ -5643,6 +5646,9 @@ static void handleCallConvAttr(Sema &S, Decl *D, const ParsedAttr &AL) {
   case ParsedAttr::AT_SysVABI:
     D->addAttr(::new (S.Context) SysVABIAttr(S.Context, AL));
     return;
+  case ParsedAttr::AT_IA16RegParmCall:
+    D->addAttr(::new (S.Context) IA16RegParmCallAttr(S.Context, AL));
+    return;
   case ParsedAttr::AT_RegCall:
     D->addAttr(::new (S.Context) RegCallAttr(S.Context, AL));
     return;
@@ -5917,6 +5923,7 @@ bool Sema::CheckCallingConvAttr(const ParsedAttr &Attrs, CallingConv &CC,
   case ParsedAttr::AT_AArch64SVEPcs:
     CC = CC_AArch64SVEPCS;
     break;
+  case ParsedAttr::AT_IA16RegParmCall:
   case ParsedAttr::AT_RegCall:
     CC = CC_X86RegCall;
     break;
@@ -6752,6 +6759,18 @@ BTFDeclTagAttr *Sema::mergeBTFDeclTagAttr(Decl *D, const BTFDeclTagAttr &AL) {
 static void handleInterruptAttr(Sema &S, Decl *D, const ParsedAttr &AL) {
   // Dispatch the interrupt attribute based on the current target.
   switch (S.Context.getTargetInfo().getTriple().getArch()) {
+  case llvm::Triple::ia16: {
+    auto *FD = cast<FunctionDecl>(D);
+    if (!AL.checkExactlyNumArgs(S, 0))
+      return;
+    if (!FD->getReturnType()->isVoidType() || FD->getNumParams() ||
+        FD->isVariadic()) {
+      S.Diag(AL.getLoc(), diag::err_ia16_interrupt_signature);
+      return;
+    }
+    D->addAttr(::new (S.Context) IA16InterruptAttr(S.Context, AL));
+    break;
+  }
   case llvm::Triple::msp430:
     S.MSP430().handleInterruptAttr(D, AL);
     break;
@@ -7789,6 +7808,41 @@ ProcessDeclAttribute(Sema &S, Decl *D, const ParsedAttr &AL,
     S.Diag(AL.getLoc(), diag::err_attribute_invalid_on_decl)
         << AL << AL.isRegularKeywordAttribute() << D->getLocation();
     break;
+  case ParsedAttr::AT_IA16NearSection: {
+    QualType T = cast<FunctionDecl>(D)->getType();
+    unsigned AS = T.hasAddressSpace()
+                      ? S.Context.getTargetAddressSpace(T.getAddressSpace())
+                      : S.Context.getTargetInfo().getDefaultCodeAddressSpace();
+    if (AS != 5) {
+      S.Diag(AL.getLoc(), diag::err_attribute_wrong_decl_type_str)
+          << AL << 0 << "far functions";
+      break;
+    }
+    D->addAttr(::new (S.Context) IA16NearSectionAttr(S.Context, AL));
+    break;
+  }
+  case ParsedAttr::AT_IA16FarSection: {
+    QualType T = cast<FunctionDecl>(D)->getType();
+    unsigned AS = T.hasAddressSpace()
+                      ? S.Context.getTargetAddressSpace(T.getAddressSpace())
+                      : S.Context.getTargetInfo().getDefaultCodeAddressSpace();
+    if (AS != 5) {
+      S.Diag(AL.getLoc(), diag::err_attribute_wrong_decl_type_str)
+          << AL << 0 << "far functions";
+      break;
+    }
+    D->addAttr(::new (S.Context) IA16FarSectionAttr(S.Context, AL));
+    break;
+  }
+  case ParsedAttr::AT_IA16AssumeDSData:
+    D->addAttr(::new (S.Context) IA16AssumeDSDataAttr(S.Context, AL));
+    break;
+  case ParsedAttr::AT_IA16NoAssumeDSData:
+    D->addAttr(::new (S.Context) IA16NoAssumeDSDataAttr(S.Context, AL));
+    break;
+  case ParsedAttr::AT_IA16RestoreDS:
+    D->addAttr(::new (S.Context) IA16RestoreDSAttr(S.Context, AL));
+    break;
   case ParsedAttr::AT_Interrupt:
     handleInterruptAttr(S, D, AL);
     break;
@@ -8228,6 +8282,7 @@ ProcessDeclAttribute(Sema &S, Decl *D, const ParsedAttr &AL,
   case ParsedAttr::AT_FastCall:
   case ParsedAttr::AT_ThisCall:
   case ParsedAttr::AT_Pascal:
+  case ParsedAttr::AT_IA16RegParmCall:
   case ParsedAttr::AT_RegCall:
   case ParsedAttr::AT_SwiftCall:
   case ParsedAttr::AT_SwiftAsyncCall:

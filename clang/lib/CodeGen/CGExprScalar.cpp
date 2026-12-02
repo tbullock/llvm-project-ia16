@@ -53,6 +53,7 @@
 #include "llvm/IR/IntrinsicsWebAssembly.h"
 #include "llvm/IR/MatrixBuilder.h"
 #include "llvm/IR/Module.h"
+#include "llvm/Support/ErrorHandling.h"
 #include "llvm/Support/TypeSize.h"
 #include <optional>
 
@@ -65,6 +66,57 @@ using llvm::Value;
 //===----------------------------------------------------------------------===//
 
 namespace {
+
+// Normalize in paragraph units. Removing a multiple of 2^32 before the shift
+// only changes the discarded high paragraph bits, so this also preserves the
+// existing modulo-20-bit result for signed/large offsets and raw encodings.
+static Value *emitIA16HugeEncoding(CodeGenFunction &CGF, Value *Bits,
+                                   Value *ByteOffset = nullptr) {
+  // Both integer-conversion callers have already applied source-signed
+  // extension/truncation to the AS2 DataLayout intptr width (32 bits).
+  assert(Bits->getType()->isIntegerTy(32));
+  assert(!ByteOffset || ByteOffset->getType()->isIntegerTy(32));
+  auto &B = CGF.Builder;
+  Value *Offset = B.CreateAnd(Bits, 0xffff);
+  if (ByteOffset)
+    Offset = B.CreateAdd(Offset, ByteOffset);
+  Value *Segment = B.CreateTrunc(B.CreateLShr(Bits, 16), B.getInt16Ty());
+  Value *Carry = B.CreateTrunc(B.CreateLShr(Offset, 4), B.getInt16Ty());
+  Segment = B.CreateAdd(Segment, Carry);
+  return B.CreateOr(B.CreateShl(B.CreateZExt(Segment, B.getInt32Ty()), 16),
+                    B.CreateAnd(Offset, 15));
+}
+
+// Integer encodings of real-mode huge pointers use segment:offset input,
+// just like static initializers. Canonicalize before ptrtoint can fold away
+// the construction and expose the original, noncanonical integer bits.
+static Value *emitIA16IntegerToPointer(CodeGenFunction &CGF, Value *Bits,
+                                       llvm::Type *PointerTy) {
+  if (CGF.CGM.getTarget().getTriple().getArch() == llvm::Triple::ia16 &&
+      PointerTy->getPointerAddressSpace() == 2 &&
+      !CGF.CGM.getTarget().hasFeature("protected-mode")) {
+    Bits = emitIA16HugeEncoding(CGF, Bits);
+  }
+  return CGF.Builder.CreateIntToPtr(Bits, PointerTy, "conv");
+}
+
+// Generic folding must preserve unstable pointer conversions. The IA-16
+// frontend can still observe an already canonical absolute huge constant.
+static Value *emitIA16PointerToInteger(CodeGenFunction &CGF, Value *Pointer,
+                                       llvm::Type *IntegerTy) {
+  if (CGF.CGM.getTarget().getTriple().getArch() == llvm::Triple::ia16 &&
+      Pointer->getType()->getPointerAddressSpace() == 2 &&
+      !CGF.CGM.getTarget().hasFeature("protected-mode"))
+    if (auto *CE = dyn_cast<llvm::ConstantExpr>(Pointer);
+        CE && CE->getOpcode() == llvm::Instruction::IntToPtr)
+      if (auto *C = dyn_cast<llvm::ConstantInt>(CE->getOperand(0))) {
+        llvm::APInt Bits = C->getValue().zextOrTrunc(32);
+        if ((Bits.getZExtValue() & 0xfff0) == 0)
+          return llvm::ConstantInt::get(
+              IntegerTy, Bits.zextOrTrunc(IntegerTy->getIntegerBitWidth()));
+      }
+  return CGF.Builder.CreatePtrToInt(Pointer, IntegerTy, "conv");
+}
 
 /// Determine whether the given binary operation may overflow.
 /// Sets \p Result to the value of the operation for BO_Add, BO_Sub, BO_Mul,
@@ -1743,13 +1795,13 @@ Value *ScalarExprEmitter::EmitScalarConversion(Value *Src, QualType SrcType,
     llvm::Value* IntResult =
         Builder.CreateIntCast(Src, MiddleTy, InputSigned, "conv");
     // Then, cast to pointer.
-    return Builder.CreateIntToPtr(IntResult, DstTy, "conv");
+    return emitIA16IntegerToPointer(CGF, IntResult, DstTy);
   }
 
   if (isa<llvm::PointerType>(SrcTy)) {
     // Must be an ptr to int cast.
     assert(isa<llvm::IntegerType>(DstTy) && "not ptr->int?");
-    return Builder.CreatePtrToInt(Src, DstTy, "conv");
+    return emitIA16PointerToInteger(CGF, Src, DstTy);
   }
 
   // A scalar can be splatted to an extended vector of the same element type
@@ -3000,7 +3052,7 @@ Value *ScalarExprEmitter::VisitCastExpr(CastExpr *CE) {
     llvm::Value* IntResult =
       Builder.CreateIntCast(Src, MiddleTy, InputSigned, "conv");
 
-    auto *IntToPtr = Builder.CreateIntToPtr(IntResult, DestLLVMTy);
+    auto *IntToPtr = emitIA16IntegerToPointer(CGF, IntResult, DestLLVMTy);
 
     if (CGF.CGM.getCodeGenOpts().StrictVTablePointers) {
       // Going from integer to pointer that could be dynamic requires reloading
@@ -3016,7 +3068,7 @@ Value *ScalarExprEmitter::VisitCastExpr(CastExpr *CE) {
     assert(!DestTy->isBooleanType() && "bool should use PointerToBool");
     auto *PtrExpr =
         CGF.authPointerToPointerCast(Visit(E), E->getType(), DestTy);
-    return Builder.CreatePtrToInt(PtrExpr, ConvertType(DestTy));
+    return emitIA16PointerToInteger(CGF, PtrExpr, ConvertType(DestTy));
   }
   case CK_ToVoid: {
     CGF.EmitIgnoredExpr(E);
@@ -3889,8 +3941,8 @@ ScalarExprEmitter::VisitUnaryExprOrTypeTraitExpr(
         // Scale the number of non-VLA elements by the non-VLA element size.
         CharUnits eltSize = CGF.getContext().getTypeSizeInChars(VlaSize.Type);
         if (!eltSize.isOne())
-          return CGF.Builder.CreateNUWMul(CGF.CGM.getSize(eltSize),
-                                          VlaSize.NumElts);
+          return CGF.EmitVLAExtentMultiply(CGF.CGM.getSize(eltSize),
+                                           VlaSize.NumElts);
         return VlaSize.NumElts;
       }
     }
@@ -4552,6 +4604,16 @@ static Value *emitPointerArithmetic(CodeGenFunction &CGF, const BinOpInfo &op,
 }
 
 /// Emit pointer + index arithmetic.
+static llvm::Value *emitIA16HugePointerOffset(CodeGenFunction &CGF,
+                                              llvm::Value *Pointer,
+                                              llvm::Value *ByteOffset) {
+  auto &Builder = CGF.Builder;
+  llvm::Type *I32 = Builder.getInt32Ty();
+  llvm::Value *Bits = emitIA16PointerToInteger(CGF, Pointer, I32);
+  llvm::Value *Normalized = emitIA16HugeEncoding(CGF, Bits, ByteOffset);
+  return Builder.CreateIntToPtr(Normalized, Pointer->getType());
+}
+
 llvm::Value *CodeGenFunction::EmitPointerArithmetic(
     const BinaryOperator *BO, Expr *pointerOperand, llvm::Value *pointer,
     Expr *indexOperand, llvm::Value *index, bool isSubtraction) {
@@ -4619,6 +4681,18 @@ llvm::Value *CodeGenFunction::EmitPointerArithmetic(
 
   const PointerType *pointerType =
       pointerOperand->getType()->getAs<PointerType>();
+  // LLVM's ordinary GEP constant folder adds to the 32-bit representation.
+  // Huge pointers instead index a linear byte address and normalize the
+  // segment:offset pair, including when both operands are constants.
+  auto emitIA16HugeOffset = [&](llvm::Value *ByteOffset) -> llvm::Value * {
+    if (CGM.getTarget().hasFeature("protected-mode"))
+      llvm::report_fatal_error(
+          "IA-16 huge pointer arithmetic is unsupported in protected mode");
+    return emitIA16HugePointerOffset(*this, pointer, ByteOffset);
+  };
+  bool IA16Huge = !CGM.getTarget().hasFeature("protected-huge") &&
+                  CGM.getTriple().getArch() == llvm::Triple::ia16 &&
+                  PtrTy->getAddressSpace() == 2;
   if (!pointerType) {
     QualType objectType = pointerOperand->getType()
                               ->castAs<ObjCObjectPointerType>()
@@ -4643,6 +4717,12 @@ llvm::Value *CodeGenFunction::EmitPointerArithmetic(
     // signed-overflow, so we use the same semantics for our explicit
     // multiply.  We suppress this if overflow is not undefined behavior.
     llvm::Type *elemTy = ConvertTypeForMem(vla->getElementType());
+    if (IA16Huge) {
+      llvm::Value *Size =
+          llvm::ConstantInt::get(index->getType(), DL.getTypeAllocSize(elemTy));
+      return emitIA16HugeOffset(
+          Builder.CreateMul(Builder.CreateMul(index, numElements), Size));
+    }
     if (getLangOpts().PointerOverflowDefined) {
       index = Builder.CreateMul(index, numElements, "vla.index");
       pointer = Builder.CreateGEP(elemTy, pointer, index, "add.ptr");
@@ -4663,6 +4743,12 @@ llvm::Value *CodeGenFunction::EmitPointerArithmetic(
     elemTy = Int8Ty;
   else
     elemTy = ConvertTypeForMem(elementType);
+
+  if (IA16Huge) {
+    llvm::Value *Size =
+        llvm::ConstantInt::get(index->getType(), DL.getTypeAllocSize(elemTy));
+    return emitIA16HugeOffset(Builder.CreateMul(index, Size));
+  }
 
   if (getLangOpts().PointerOverflowDefined)
     return Builder.CreateGEP(elemTy, pointer, index, "add.ptr");
@@ -5023,8 +5109,25 @@ Value *ScalarExprEmitter::EmitSub(const BinOpInfo &op) {
   // Do the raw subtraction part. When pointer overflow is defined, use ptrtoint
   // as the pointer difference can be used to obtain the pointer without basing
   // it on one of the pointers (e.g. via -(nullptr - ptr)).
+  bool IsIA16 = CGF.CGM.getTriple().getArch() == llvm::Triple::ia16;
   Value *LHS, *RHS;
-  if (CGF.getLangOpts().PointerOverflowDefined) {
+  if (IsIA16) {
+    // A byte difference can exceed signed int even when the scaled element
+    // count fits ptrdiff_t. Explicit address spaces also override the model's
+    // default pointer width. Real-mode segmented aliases must subtract their
+    // physical addresses, rather than their segment:offset encodings.
+    auto address = [&](Value *Pointer) -> Value * {
+      unsigned AS = Pointer->getType()->getPointerAddressSpace();
+      Value *Bits = Builder.CreatePtrToInt(Pointer, Builder.getInt32Ty());
+      if ((AS == 1 || AS == 2) && !CGF.getTarget().hasFeature("protected-mode"))
+        return Builder.CreateAdd(
+            Builder.CreateShl(Builder.CreateLShr(Bits, 16), 4),
+            Builder.CreateAnd(Bits, 0xffff));
+      return Bits;
+    };
+    LHS = address(op.LHS);
+    RHS = address(op.RHS);
+  } else if (CGF.getLangOpts().PointerOverflowDefined) {
     LHS = Builder.CreatePtrToInt(op.LHS, CGF.PtrDiffTy, "sub.ptr.lhs.cast");
     RHS = Builder.CreatePtrToInt(op.RHS, CGF.PtrDiffTy, "sub.ptr.rhs.cast");
   } else {
@@ -5036,6 +5139,16 @@ Value *ScalarExprEmitter::EmitSub(const BinOpInfo &op) {
       RHS = Builder.CreateZExtOrTrunc(RHS, CGF.PtrDiffTy, "sub.ptr.lhs.ext");
   }
   Value *diffInChars = Builder.CreateSub(LHS, RHS, "sub.ptr.sub");
+
+  // IA-16 default far addresses are wider than ptrdiff_t in compact/large. Keep
+  // address-sized arithmetic through element scaling, then produce the C
+  // expression's type before returning it or passing it to another function.
+  auto finishDifference = [&](Value *Difference) -> Value * {
+    if (IsIA16)
+      return Builder.CreateIntCast(Difference, ConvertType(op.Ty), true,
+                                   "sub.ptr.result");
+    return Difference;
+  };
 
   // Okay, figure out the element size.
   const BinaryOperator *expr = cast<BinaryOperator>(op.E);
@@ -5069,17 +5182,23 @@ Value *ScalarExprEmitter::EmitSub(const BinOpInfo &op) {
 
     // Don't even emit the divide for element size of 1.
     if (elementSize.isOne())
-      return diffInChars;
+      return finishDifference(diffInChars);
 
     divisor = CGF.CGM.getSize(elementSize);
   }
 
+  if (IsIA16)
+    divisor = Builder.CreateZExtOrTrunc(divisor, diffInChars->getType(),
+                                        "sub.ptr.divisor");
+
   if (CGF.getLangOpts().StablePointerSubtraction)
-    return Builder.CreateSDiv(diffInChars, divisor, "sub.ptr.div");
+    return finishDifference(
+        Builder.CreateSDiv(diffInChars, divisor, "sub.ptr.div"));
   // Otherwise, do a full sdiv. This uses the "exact" form of sdiv, since
   // pointer difference in C is only defined in the case where both operands
   // are pointing to elements of an array.
-  return Builder.CreateExactSDiv(diffInChars, divisor, "sub.ptr.div");
+  return finishDifference(
+      Builder.CreateExactSDiv(diffInChars, divisor, "sub.ptr.div"));
 }
 
 Value *ScalarExprEmitter::GetMaximumShiftAmount(Value *LHS, Value *RHS,
@@ -5304,6 +5423,25 @@ Value *ScalarExprEmitter::EmitCompare(const BinaryOperator *E,
     BinOpInfo BOInfo = EmitBinOps(E);
     Value *LHS = BOInfo.LHS;
     Value *RHS = BOInfo.RHS;
+
+    if (CGF.CGM.getTriple().getArch() == llvm::Triple::ia16 &&
+        LHS->getType()->isPointerTy() &&
+        !CGF.CGM.getTarget().hasFeature("protected-mode")) {
+      unsigned AS = LHS->getType()->getPointerAddressSpace();
+      if (AS == 1 || AS == 2) {
+        // Different segment:offset encodings can name the same real-mode
+        // byte. Compare physical addresses, including for equality, rather
+        // than allowing generic pointer comparisons to compare encodings.
+        auto Linear = [&](Value *Pointer) {
+          Value *Bits = Builder.CreatePtrToInt(Pointer, CGF.Int32Ty);
+          Value *Segment = Builder.CreateLShr(Bits, 16);
+          Value *Offset = Builder.CreateAnd(Bits, 65535);
+          return Builder.CreateAdd(Builder.CreateShl(Segment, 4), Offset);
+        };
+        LHS = Linear(LHS);
+        RHS = Linear(RHS);
+      }
+    }
 
     // If AltiVec, the comparison results in a numeric type, so we use
     // intrinsics comparing vectors and giving 0 or 1 as a result
@@ -6447,6 +6585,18 @@ CodeGenFunction::EmitCheckedInBoundsGEP(llvm::Type *ElemTy, Value *Ptr,
                                         SourceLocation Loc, const Twine &Name) {
   llvm::Type *PtrTy = Ptr->getType();
 
+  if (CGM.getTriple().getArch() == llvm::Triple::ia16 &&
+      cast<llvm::PointerType>(PtrTy)->getAddressSpace() == 2 &&
+      !CGM.getTarget().hasFeature("protected-huge")) {
+    if (CGM.getTarget().hasFeature("protected-mode"))
+      llvm::report_fatal_error(
+          "IA-16 huge pointer arithmetic is unsupported in protected mode");
+    llvm::Value *Offset = EmitGEPOffsetInBytes(Ptr, ElemTy, IdxList,
+                                               getLLVMContext(), CGM, Builder)
+                              .TotalOffset;
+    return emitIA16HugePointerOffset(*this, Ptr, Offset);
+  }
+
   llvm::GEPNoWrapFlags NWFlags =
       inBoundsGEPFlags(*this, Ptr, ElemTy, SignedIndices, IsSubtraction);
 
@@ -6558,6 +6708,17 @@ Address CodeGenFunction::EmitCheckedInBoundsGEP(
     Address Addr, ArrayRef<Value *> IdxList, llvm::Type *elementType,
     bool SignedIndices, bool IsSubtraction, SourceLocation Loc, CharUnits Align,
     const Twine &Name) {
+  if (CGM.getTriple().getArch() == llvm::Triple::ia16 &&
+      Addr.getAddressSpace() == 2) {
+    // Alignment of the encoded 32-bit value says nothing beyond a paragraph
+    // about the linear physical address.
+    if (Align > CharUnits::fromQuantity(16))
+      Align = CharUnits::fromQuantity(16);
+    return RawAddress(EmitCheckedInBoundsGEP(
+                          Addr.getElementType(), Addr.emitRawPointer(*this),
+                          IdxList, SignedIndices, IsSubtraction, Loc, Name),
+                      elementType, Align);
+  }
   if (!SanOpts.has(SanitizerKind::PointerOverflow)) {
     llvm::GEPNoWrapFlags NWFlags =
         inBoundsGEPFlags(*this, Addr.getBasePointer(), Addr.getElementType(),

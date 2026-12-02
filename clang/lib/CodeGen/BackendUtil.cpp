@@ -31,8 +31,10 @@
 #include "llvm/CodeGen/TargetSubtargetInfo.h"
 #include "llvm/Config/llvm-config.h"
 #include "llvm/Frontend/Driver/CodeGenOptions.h"
+#include "llvm/IR/Constants.h"
 #include "llvm/IR/DataLayout.h"
 #include "llvm/IR/DebugInfo.h"
+#include "llvm/IR/IA16ABI.h"
 #include "llvm/IR/LLVMRemarkStreamer.h"
 #include "llvm/IR/LegacyPassManager.h"
 #include "llvm/IR/Module.h"
@@ -292,7 +294,9 @@ getCodeModel(const CodeGenOptions &CodeGenOpts) {
                            .Case("small", llvm::CodeModel::Small)
                            .Case("kernel", llvm::CodeModel::Kernel)
                            .Case("medium", llvm::CodeModel::Medium)
+                           .Case("compact", llvm::CodeModel::Small)
                            .Case("large", llvm::CodeModel::Large)
+                           .Case("huge", llvm::CodeModel::Large)
                            .Cases({"default", ""}, ~1u)
                            .Default(~0u);
   assert(CodeModel != ~0u && "invalid code model!");
@@ -579,6 +583,69 @@ void EmitAssemblyHelper::CreateTargetMachine(bool MustCreateTM) {
     return;
   Options.MCOptions.LibraryOptions =
       &TheModule->getContext().getLibraryOptions();
+  if (Triple.getArch() == llvm::Triple::ia16) {
+    if (CodeGenOpts.hasProfileInstr() &&
+        (!CodeGenOpts.hasProfileClangInstr() ||
+         CodeGenOpts.AtomicProfileUpdate || CodeGenOpts.ContinuousProfileSync ||
+         CodeGenOpts.MCDCCoverage || CodeGenOpts.CoverageMapping ||
+         !CodeGenOpts.InstrProfileOutput.empty())) {
+      Diags.Report(diag::err_fe_unable_to_create_target)
+          << "IA-16 profiling supports single frontend counters without file "
+             "export only";
+      return;
+    }
+    if (StringRef E = validateIA16ProtectedHugeIR(*TheModule); !E.empty()) {
+      Diags.Report(diag::err_fe_unable_to_create_target) << E;
+      return;
+    }
+    StringRef ModuleABI = TheModule->getTargetABIFromMD();
+    StringRef ResolvedABI = Options.MCOptions.ABIName.empty()
+                                ? ModuleABI
+                                : StringRef(Options.MCOptions.ABIName);
+    const auto *LegacyModel = dyn_cast_or_null<MDString>(
+        (*TheModule).getModuleFlag("ia16-memory-model"));
+    if (!Options.MCOptions.ABIName.empty() && !ModuleABI.empty() &&
+        Options.MCOptions.ABIName != ModuleABI) {
+      Diags.Report(diag::err_fe_unable_to_create_target)
+          << "IA-16 target-abi option differs from module flag";
+      return;
+    }
+    if (LegacyModel &&
+        ((!ResolvedABI.empty() &&
+          LegacyModel->getString() !=
+              (ResolvedABI == "huge-pm" ? "huge" : ResolvedABI)) ||
+         (ModuleABI.empty() && (LegacyModel->getString() == "compact" ||
+                                LegacyModel->getString() == "large")))) {
+      Diags.Report(diag::err_fe_unable_to_create_target)
+          << "legacy or conflicting IA-16 far-data ABI requires IR re-emission";
+      return;
+    }
+    if (TheModule->getModuleFlag("target-abi") ||
+        TheModule->getModuleFlag("ia16-memory-model")) {
+      const auto *Version = mdconst::dyn_extract_or_null<ConstantInt>(
+          TheModule->getModuleFlag("ia16-abi-version"));
+      if (!Version || Version->getBitWidth() != 32 ||
+          Version->getZExtValue() !=
+              (TheModule->getTargetABIFromMD() == "huge-pm" ? 0x000600
+                                                            : 0x000500)) {
+        Diags.Report(diag::err_fe_unable_to_create_target)
+            << "IA-16 model-tagged IR requires ia16-abi-version 0.5; re-emit "
+               "IR";
+        return;
+      }
+    }
+    if (Options.MCOptions.ABIName.empty())
+      Options.MCOptions.ABIName = ModuleABI.str();
+    if (!TheModule->getDataLayout().isDefault() &&
+        TheModule->getDataLayout().getStringRepresentation() !=
+            Triple.computeDataLayout(Options.MCOptions.ABIName)) {
+      Diags.Report(diag::err_fe_unable_to_create_target)
+          << "IA-16 input data layout does not match its memory-model ABI";
+      return;
+    }
+    if (CodeGenOpts.CodeModel == "default" && TheModule->getCodeModel())
+      CM = TheModule->getCodeModel();
+  }
   TM.reset(TheTarget->createTargetMachine(Triple, TargetOpts.CPU, FeaturesStr,
                                           Options, RM, CM, OptLevel));
   if (TM)
@@ -1438,9 +1505,7 @@ runThinLTOBackend(CompilerInstance &CI, ModuleSummaryIndex *CombinedIndex,
           ModuleToDefinedGVSummaries[M->getModuleIdentifier()],
           /*ModuleMap=*/nullptr, Conf.CodeGenOnly, /*BitcodeLibFuncs=*/{},
           /*IRAddStream=*/nullptr, CGOpts.CmdArgs)) {
-    handleAllErrors(std::move(E), [&](ErrorInfoBase &EIB) {
-      errs() << "Error running ThinLTO backend: " << EIB.message() << '\n';
-    });
+    Diags.Report(diag::err_fe_error_backend) << toString(std::move(E));
   }
 }
 
@@ -1546,6 +1611,33 @@ bool clang::passPluginArguments(CompilerInstance &CI) {
   return true;
 }
 
+bool clang::copyIA16RuntimeModuleIdentity(const llvm::Module &From,
+                                          llvm::Module &To,
+                                          DiagnosticsEngine &Diags) {
+  StringRef Identity;
+  if (StringRef Error = validateIA16RuntimeIdentity(From, Identity);
+      !Error.empty()) {
+    Diags.Report(diag::err_invalid_llvm_ir) << Error;
+    return true;
+  }
+  if (Identity.empty())
+    return false;
+  To.setTargetTriple(From.getTargetTriple());
+  To.setDataLayout(From.getDataLayout());
+  for (MDNode *Flag : From.getModuleFlagsMetadata()->operands()) {
+    if (Flag->getNumOperands() != 3)
+      continue;
+    const auto *Key = dyn_cast_or_null<MDString>(Flag->getOperand(1));
+    if (Key && llvm::is_contained({"target-abi", "ia16-memory-model",
+                                   "ia16-abi-version", "ia16-protected-mode",
+                                   "ia16-fp-policy", "ia16-runtime-identity",
+                                   "Code Model"},
+                                  Key->getString()))
+      To.getOrInsertModuleFlagsMetadata()->addOperand(Flag);
+  }
+  return false;
+}
+
 void clang::emitBackendOutput(CompilerInstance &CI, CodeGenOptions &CGOpts,
                               llvm::Module *M, BackendAction Action,
                               IntrusiveRefCntPtr<llvm::vfs::FileSystem> VFS,
@@ -1590,6 +1682,8 @@ void clang::emitBackendOutput(CompilerInstance &CI, CodeGenOptions &CGOpts,
       // information.
       EmptyModule = std::make_unique<llvm::Module>("empty", M->getContext());
       EmptyModule->setTargetTriple(M->getTargetTriple());
+      if (copyIA16RuntimeModuleIdentity(*M, *EmptyModule, Diags))
+        return;
       M = EmptyModule.get();
     }
   }

@@ -3835,6 +3835,31 @@ bool Sema::MergeFunctionDecl(FunctionDecl *New, NamedDecl *&OldD, Scope *S,
   std::tie(PrevDiag, OldLocation) =
       getNoteDiagForInvalidRedeclaration(Old, New);
 
+  const bool IsIA16 =
+      Context.getTargetInfo().getTriple().getArch() == llvm::Triple::ia16;
+  const LangAS IA16CodeAS = New->getType().getAddressSpace();
+  if (IsIA16) {
+    auto CodeAS = [&](QualType T) {
+      return T.hasAddressSpace()
+                 ? Context.getTargetAddressSpace(T.getAddressSpace())
+                 : Context.getTargetInfo().getDefaultCodeAddressSpace();
+    };
+    if (CodeAS(Old->getType()) != CodeAS(New->getType())) {
+      Diag(New->getLocation(), diag::err_conflicting_types)
+          << New->getDeclName();
+      Diag(OldLocation, PrevDiag) << Old << Old->getType();
+      return true;
+    }
+  }
+  // Generic function type merging rebuilds unqualified function types, for
+  // example when inheriting a prototype or calling convention. Keep the IA-16
+  // code qualifier on the resulting declaration across those paths.
+  llvm::scope_exit RestoreIA16CodeAS([&] {
+    if (IsIA16)
+      New->setType(Context.getAddrSpaceQualType(
+          Context.removeAddrSpaceQualType(New->getType()), IA16CodeAS));
+  });
+
   // Don't complain about this if we're in GNU89 mode and the old function
   // is an extern inline function.
   // Don't complain about specializations. They are not supposed to have
@@ -15179,6 +15204,27 @@ void Sema::addLifetimeBoundToImplicitThis(CXXMethodDecl *MD) {
 
 void Sema::CheckCompleteVariableDeclaration(VarDecl *var) {
   if (var->isInvalidDecl()) return;
+
+  if (Context.getTargetInfo().getTriple().getArch() == llvm::Triple::ia16) {
+    QualType T = var->getType();
+    if (var->isThisDeclarationADefinition() != VarDecl::DeclarationOnly &&
+        !T->isIncompleteType() && !T->isVariablyModifiedType() &&
+        !T->isDependentType() && !T->isUndeducedType()) {
+      unsigned AS = Context.getTargetAddressSpace(T.getAddressSpace());
+      unsigned Kind = var->hasLocalStorage() ? 2U : AS == 2 ? 1U : 0U;
+      uint64_t Limit =
+          Kind == 1 ? (Context.getTargetInfo().hasFeature("protected-huge")
+                           ? 268435455
+                           : 1048575)
+                    : 32767;
+      if (Context.getTypeSizeInChars(T).getQuantity() > Limit) {
+        Diag(var->getLocation(), diag::err_ia16_object_too_large)
+            << Kind << Limit;
+        var->setInvalidDecl();
+        return;
+      }
+    }
+  }
 
   CUDA().MaybeAddConstantAttr(var);
 

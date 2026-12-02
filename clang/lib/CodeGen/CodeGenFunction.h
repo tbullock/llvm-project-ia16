@@ -2987,6 +2987,8 @@ public:
   llvm::AllocaInst *CreateTempAlloca(llvm::Type *Ty, const Twine &Name = "tmp",
                                      llvm::Value *ArraySize = nullptr);
 
+  void EmitIA16AllocationGuard(llvm::Type *Ty, llvm::Value *Count);
+
   /// CreateTempAlloca - This creates a alloca and inserts it into the entry
   /// block. The alloca is casted to the address space of \p UseAddrSpace if
   /// necessary.
@@ -3263,6 +3265,10 @@ public:
   /// the type has already been emitted with EmitVariablyModifiedType.
   VlaSizePair getVLASize(const VariableArrayType *vla);
   VlaSizePair getVLASize(QualType vla);
+
+  /// Preserve an overflowing IA-16 VLA extent as an always-rejected size,
+  /// rather than letting poison or a wrapped count reach stack lowering.
+  llvm::Value *EmitVLAExtentMultiply(llvm::Value *LHS, llvm::Value *RHS);
 
   /// LoadCXXThis - Load the value of 'this'. This function is only valid while
   /// generating code for an C++ member function.

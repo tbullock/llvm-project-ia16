@@ -1,0 +1,15 @@
+//===--- BuiltinsIA16.def - IA-16 builtin database --------------*- C++ -*-===//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//===----------------------------------------------------------------------===//
+
+BUILTIN(__builtin_ia16_selector, "UiUi", "nc")
+BUILTIN(__builtin_ia16_FP_OFF, "Ui.", "nt")
+BUILTIN(__builtin_ia16_FP_SEG, "Ui.", "nt")
+BUILTIN(__builtin_ia16_make_far, "v*UiUi", "nt")
+BUILTIN(__builtin_ia16_make_near, "v*Ui", "nt")
+BUILTIN(__builtin_ia16_near_data_segment, "Ui", "n")
+BUILTIN(__builtin_ia16_ss, "Ui", "n")
+BUILTIN(__builtin_ia16_cs, "Ui", "n")
+#undef BUILTIN

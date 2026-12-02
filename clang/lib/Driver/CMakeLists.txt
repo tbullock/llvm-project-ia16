@@ -72,6 +72,7 @@ add_clang_library(clangDriver
   ToolChains/HIPAMD.cpp
   ToolChains/HIPSPV.cpp
   ToolChains/Hexagon.cpp
+  ToolChains/IA16.cpp
   ToolChains/HLSL.cpp
   ToolChains/Hurd.cpp
   ToolChains/LFILinux.cpp
