@@ -1,5 +1,5 @@
 # REQUIRES: ia16-registered-target
-# RUN: llc -mtriple=ia16-pc-dos-elf -mcpu=i8086 -run-pass=postrapseudos -verify-machineinstrs %s -o - | FileCheck %s
+# RUN: llc -mtriple=ia16-pc-dos-elf -mcpu=i8086 -run-pass=post-ra-pseudos -verify-machineinstrs %s -o - | FileCheck %s
 
 --- |
   define void @low_alias() { ret void }

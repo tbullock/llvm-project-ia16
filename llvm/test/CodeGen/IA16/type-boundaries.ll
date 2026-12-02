@@ -62,7 +62,7 @@ define i16 @byte_sext(ptr %p) {
 
 define i8 @word_trunc(i16 %v) {
 ; O0-LABEL: word_trunc:
-; O0: movw 4(%bp), %ax
+; O0: movb 4(%bp), %al
 ; O0: retw
   %r = trunc i16 %v to i8
   ret i8 %r

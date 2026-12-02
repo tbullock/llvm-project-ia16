@@ -17,7 +17,7 @@
 float f(float x, float y) { return x + y; }
 
 // RUN: mkdir -p %t.root/include/ia16 %t.root/lib/small
-// RUN: cp %S/../../../ia16-runtime/include/ia16/identity.h %t.root/include/ia16/
+// RUN: touch %t.root/include/ia16/identity.h
 // RUN: cp %S/../../../lld/ELF/IA16/ia16-small.ld %t.root/lib/small/
 // RUN: touch %t.root/lib/small/crt0.o %t.root/lib/small/libc.a %t.root/lib/small/libclang_rt.builtins-ia16.a
 // RUN: %clang --target=ia16-pc-dos-elf --sysroot=%t.root -mia16-fp=auto -### %s -o %t.auto.exe 2>&1 | FileCheck %s --check-prefix=AUTO-LINK

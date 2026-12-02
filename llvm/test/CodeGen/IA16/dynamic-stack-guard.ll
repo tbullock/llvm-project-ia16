@@ -55,8 +55,8 @@ define void @largest_alignment(i32 %n) addrspace(4) noinline {
 ; ALIGN-MIR-NEXT: MOV16mr %stack.[[ALIGNSLOT:[0-9]+]], 1, $noreg, 0, $noreg, $[[ALIGNREG]]
 ; ALIGN-MIR: IA16_CALLpcrel16 &__ia16_check_stack_extent
 ; ALIGN-MIR: $[[RELOADREG:[a-z]+]] = MOV16rm %stack.[[ALIGNSLOT]], 1, $noreg, 0, $noreg
-; ALIGN-MIR: SUB16rr
-; ALIGN-MIR-NEXT: renamable $[[RESULTREG:[a-z]+]] = AND16rr renamable $[[RESULTREG]], killed renamable $[[RELOADREG]]
+; ALIGN-MIR: renamable $[[RESULTREG:[a-z]+]] = SUB16rr
+; ALIGN-MIR-NEXT: renamable $[[RESULTREG]] = AND16rr killed renamable $[[RESULTREG]], killed renamable $[[RELOADREG]]
 ; ALIGN-MIR-NEXT: $sp = COPY renamable $[[RESULTREG]]
 ; NEAR-LABEL: largest_alignment:
 ; NEAR: callw __ia16_check_stack_extent

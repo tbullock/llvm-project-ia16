@@ -99,13 +99,13 @@ body: |
     %4:ia16_gr16 = MOV16rm $noreg, 1, $noreg, @w4, $noreg
     %5:ia16_gr16 = MOV16rm $noreg, 1, $noreg, @w5, $noreg
     %6:ia16_gr16 = MOV16rm $noreg, 1, $noreg, @w6, $noreg
-    MOV16mr $noreg, 1, $noreg, @w0, $noreg, killed %0
-    MOV16mr $noreg, 1, $noreg, @w1, $noreg, killed %1
-    MOV16mr $noreg, 1, $noreg, @w2, $noreg, killed %2
-    MOV16mr $noreg, 1, $noreg, @w3, $noreg, killed %3
-    MOV16mr $noreg, 1, $noreg, @w4, $noreg, killed %4
-    MOV16mr $noreg, 1, $noreg, @w5, $noreg, killed %5
-    MOV16mr $noreg, 1, $noreg, @w6, $noreg, killed %6
+    MOV16mr $noreg, 1, $noreg, @w0, $noreg, %0
+    MOV16mr $noreg, 1, $noreg, @w1, $noreg, %1
+    MOV16mr $noreg, 1, $noreg, @w2, $noreg, %2
+    MOV16mr $noreg, 1, $noreg, @w3, $noreg, %3
+    MOV16mr $noreg, 1, $noreg, @w4, $noreg, %4
+    MOV16mr $noreg, 1, $noreg, @w5, $noreg, %5
+    MOV16mr $noreg, 1, $noreg, @w6, $noreg, %6
     RET16
 ...
 ---
@@ -121,13 +121,13 @@ body: |
     %5:ia16_gr8 = MOV8ri 6
     %6:ia16_gr8 = MOV8ri 7
     %7:ia16_gr8 = MOV8ri 8
-    MOV8mr $noreg, 1, $noreg, @g0, $noreg, killed %0
-    MOV8mr $noreg, 1, $noreg, @g1, $noreg, killed %1
-    MOV8mr $noreg, 1, $noreg, @g2, $noreg, killed %2
-    MOV8mr $noreg, 1, $noreg, @g3, $noreg, killed %3
-    MOV8mr $noreg, 1, $noreg, @g4, $noreg, killed %4
-    MOV8mr $noreg, 1, $noreg, @g5, $noreg, killed %5
-    MOV8mr $noreg, 1, $noreg, @g6, $noreg, killed %6
-    MOV8mr $noreg, 1, $noreg, @g7, $noreg, killed %7
+    MOV8mr $noreg, 1, $noreg, @g0, $noreg, %0
+    MOV8mr $noreg, 1, $noreg, @g1, $noreg, %1
+    MOV8mr $noreg, 1, $noreg, @g2, $noreg, %2
+    MOV8mr $noreg, 1, $noreg, @g3, $noreg, %3
+    MOV8mr $noreg, 1, $noreg, @g4, $noreg, %4
+    MOV8mr $noreg, 1, $noreg, @g5, $noreg, %5
+    MOV8mr $noreg, 1, $noreg, @g6, $noreg, %6
+    MOV8mr $noreg, 1, $noreg, @g7, $noreg, %7
     RET16
 ...

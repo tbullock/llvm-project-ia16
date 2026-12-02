@@ -1,5 +1,5 @@
 # REQUIRES: ia16-registered-target
-# RUN: llc -mtriple=ia16-pc-none-elf -mcpu=i80286 -O2 -run-pass=postrapseudos -verify-machineinstrs %s -o - | FileCheck %s
+# RUN: llc -mtriple=ia16-pc-none-elf -mcpu=i80286 -O2 -run-pass=post-ra-pseudos -verify-machineinstrs %s -o - | FileCheck %s
 --- |
   define void @store_load() { ret void }
   define void @load_store_load() { ret void }

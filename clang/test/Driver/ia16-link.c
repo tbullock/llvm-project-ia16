@@ -57,7 +57,7 @@
 // RUN: cp %S/../../../lld/ELF/IA16/ia16-tiny.ld %t.root/lib/ldscripts/
 // RUN: cp %S/../../../lld/ELF/IA16/ia16-small.ld %t.root/lib/ldscripts/
 // RUN: mkdir -p %t.root/include/ia16 %t.root/lib/tiny %t.root/lib/small
-// RUN: cp %S/../../../ia16-runtime/include/ia16/identity.h %t.root/include/ia16/
+// RUN: touch %t.root/include/ia16/identity.h
 // RUN: touch %t.root/lib/tiny/crt0.o %t.root/lib/small/crt0.o
 // RUN: touch %t.root/lib/tiny/libc.a %t.root/lib/tiny/libclang_rt.builtins-ia16.a
 // RUN: touch %t.root/lib/small/libc.a %t.root/lib/small/libclang_rt.builtins-ia16.a

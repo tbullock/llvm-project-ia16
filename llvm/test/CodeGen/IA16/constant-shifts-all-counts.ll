@@ -1,8 +1,8 @@
 ; Every legal nonzero native byte/word constant.
 ; REQUIRES: ia16-registered-target
-; RUN: llc -mtriple=ia16-pc-dos-elf -code-model=small -mcpu=i8086 -O0 -verify-machineinstrs %s -o - | FileCheck %s --check-prefix=CPU8086
-; RUN: llc -mtriple=ia16-pc-dos-elf -code-model=small -mcpu=i80186 -O0 -verify-machineinstrs %s -o - | FileCheck %s --check-prefix=CPU186
-; RUN: llc -mtriple=ia16-pc-dos-elf -code-model=small -mcpu=i80286 -O0 -verify-machineinstrs %s -o - | FileCheck %s --check-prefix=CPU186
+; RUN: llc -mtriple=ia16-pc-dos-elf -code-model=small -mcpu=i8086 -O0 -verify-machineinstrs %s -o - | FileCheck %s --check-prefixes=CPU8086,ALL
+; RUN: llc -mtriple=ia16-pc-dos-elf -code-model=small -mcpu=i80186 -O0 -verify-machineinstrs %s -o - | FileCheck %s --check-prefixes=CPU186,ALL
+; RUN: llc -mtriple=ia16-pc-dos-elf -code-model=small -mcpu=i80286 -O0 -verify-machineinstrs %s -o - | FileCheck %s --check-prefixes=CPU186,ALL
 ; Native C runtime separately covers O0/O2/Os. Literal i8 here avoids C promotions.
 target triple = "ia16-pc-dos-elf"
 ; CPU8086-LABEL: shl8_1:
@@ -435,11 +435,10 @@ define i16 @lshr16_7(i16 %x) {
   ret i16 %r
 }
 
-; CPU8086-LABEL: lshr16_8:
-; CPU8086: movb $8, %cl
-; CPU8086: shrw %cl,
-; CPU186-LABEL: lshr16_8:
-; CPU186: shrw $8,
+; ALL-LABEL: lshr16_8:
+; ALL: movb 5(%bp), %al
+; ALL-NEXT: movb $0, %ah
+; ALL: retw
 define i16 @lshr16_8(i16 %x) {
   %r = lshr i16 %x, 8
   ret i16 %r
@@ -585,11 +584,13 @@ define i16 @ashr16_7(i16 %x) {
   ret i16 %r
 }
 
-; CPU8086-LABEL: ashr16_8:
-; CPU8086: movb $8, %cl
-; CPU8086: sarw %cl,
-; CPU186-LABEL: ashr16_8:
-; CPU186: sarw $8,
+; ALL-LABEL: ashr16_8:
+; ALL: movb 5(%bp), %al
+; ALL-NEXT: movb $0, %ah
+; ALL-NEXT: movw $128, %cx
+; ALL-NEXT: xorw %cx, %ax
+; ALL-NEXT: subw %cx, %ax
+; ALL: retw
 define i16 @ashr16_8(i16 %x) {
   %r = ashr i16 %x, 8
   ret i16 %r

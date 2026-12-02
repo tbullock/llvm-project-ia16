@@ -104,7 +104,7 @@ int call_reg(default_dp p, int y) { return reg_default(p, y); }
 // ASM-DAG: movw 6(%bp),
 // ASM-DAG: movw 8(%bp),
 // ASM-DAG: movw 10(%bp),
-// ASM: %es:
+// ASM-DAG: movw %es:
 // ASM: lretw
 // ASM-LABEL: consume_near:
 // ASM-DAG: movw 6(%bp),
@@ -114,7 +114,7 @@ int call_reg(default_dp p, int y) { return reg_default(p, y); }
 // ASM-DAG: movw 6(%bp),
 // ASM-DAG: movw 8(%bp),
 // ASM-DAG: movw 10(%bp),
-// ASM: %es:
+// ASM-DAG: movw %es:
 // ASM: lretw
 // ASM-LABEL: direct_pointer:
 // ASM: .reloc {{.*}}, R_386_16, external_consumer

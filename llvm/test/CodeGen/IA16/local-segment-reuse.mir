@@ -1,6 +1,6 @@
 # REQUIRES: ia16-registered-target
-# RUN: llc -mtriple=ia16-pc-dos-elf -mcpu=i8086 -O2 -run-pass=postrapseudos -verify-machineinstrs %s -o - | FileCheck %s
-# RUN: llc -mtriple=ia16-pc-dos-elf -mcpu=i8086 -O0 -run-pass=postrapseudos -verify-machineinstrs %s -o - | FileCheck %s --check-prefix=O0
+# RUN: llc -mtriple=ia16-pc-dos-elf -mcpu=i8086 -O2 -run-pass=post-ra-pseudos -verify-machineinstrs %s -o - | FileCheck %s
+# RUN: llc -mtriple=ia16-pc-dos-elf -mcpu=i8086 -O0 -run-pass=post-ra-pseudos -verify-machineinstrs %s -o - | FileCheck %s --check-prefix=O0
 --- |
   declare void @callee()
   define void @mixed() { ret void }
