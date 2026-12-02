@@ -2,7 +2,7 @@
 IA-16 C and Segmented ELF ABI, v0.5
 ====================================
 
-:Status: Experimental v0.5 development candidate; affected renewal pending
+:Status: Experimental
 :Applies to: ``ia16-unknown-none-elf`` and ``ia16-pc-dos-elf``
 :Baseline CPU: Intel 8086
 :Object format: ELFCLASS32, little endian, ``EM_386``, static linking
@@ -11,6 +11,21 @@ This document is the normative ABI contract for the experimental IA-16 LLVM
 target.  The target is distinct from X86 ``-m16``: it has a 16-bit C data
 model, 16-bit stack ABI, segmented pointers, and an instruction set that is
 valid on the selected pre-386 processor.
+
+Building the target
+===================
+
+Configure from the root of the LLVM source tree with CMake and Ninja::
+
+  cmake -S llvm -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+    -DLLVM_ENABLE_PROJECTS='clang;lld' -DLLVM_TARGETS_TO_BUILD=X86 \
+    -DLLVM_EXPERIMENTAL_TARGETS_TO_BUILD=IA16
+  cmake --build build --target clang lld llc llvm-ia16-mz
+  cmake --build build --target check-llvm check-clang check-lld
+
+Clang accepts ``--target=ia16-unknown-none-elf`` for freestanding C and
+``--target=ia16-pc-dos-elf`` for DOS.  A hosted program also needs the headers,
+libraries, and startup objects for its environment.
 
 Version identification
 ======================
