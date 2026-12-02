@@ -1505,7 +1505,13 @@ runThinLTOBackend(CompilerInstance &CI, ModuleSummaryIndex *CombinedIndex,
           ModuleToDefinedGVSummaries[M->getModuleIdentifier()],
           /*ModuleMap=*/nullptr, Conf.CodeGenOnly, /*BitcodeLibFuncs=*/{},
           /*IRAddStream=*/nullptr, CGOpts.CmdArgs)) {
-    Diags.Report(diag::err_fe_error_backend) << toString(std::move(E));
+    if (M->getTargetTriple().getArch() == llvm::Triple::ia16) {
+      Diags.Report(diag::err_fe_error_backend) << toString(std::move(E));
+    } else {
+      handleAllErrors(std::move(E), [&](ErrorInfoBase &EIB) {
+        errs() << "Error running ThinLTO backend: " << EIB.message() << '\n';
+      });
+    }
   }
 }
 
