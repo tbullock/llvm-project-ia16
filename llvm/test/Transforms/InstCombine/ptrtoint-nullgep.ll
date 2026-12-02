@@ -612,7 +612,7 @@ define i64 @fold_complex_index_multiple_nonzero(i64 %x) local_unnamed_addr #0 {
 ; NI-INSTCOMBINE-LABEL: define {{[^@]+}}@fold_complex_index_multiple_nonzero
 ; NI-INSTCOMBINE-SAME: (i64 [[X:%.*]]) local_unnamed_addr {
 ; NI-INSTCOMBINE-NEXT:  entry:
-; NI-INSTCOMBINE-NEXT:    [[PTR:%.*]] = getelementptr i8, ptr addrspace(1) getelementptr (i8, ptr addrspace(1) null, i64 96), i64 [[X]]
+; NI-INSTCOMBINE-NEXT:    [[PTR:%.*]] = getelementptr inbounds i8, ptr addrspace(1) getelementptr inbounds nuw (i8, ptr addrspace(1) null, i64 96), i64 [[X]]
 ; NI-INSTCOMBINE-NEXT:    [[RET:%.*]] = ptrtoint ptr addrspace(1) [[PTR]] to i64
 ; NI-INSTCOMBINE-NEXT:    ret i64 [[RET]]
 ;
