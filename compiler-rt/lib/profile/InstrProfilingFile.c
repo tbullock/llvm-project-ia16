@@ -6,7 +6,165 @@
 |*
 \*===----------------------------------------------------------------------===*/
 
-#if !defined(__Fuchsia__)
+#if defined(__IA16__)
+/* Explicit collection for the bounded DOS profile runtime. Keep the ordinary
+ * writer callback and libc's sole stream owner; no startup/exit hook is added.
+ */
+#include "InstrProfiling.h"
+#include "InstrProfilingInternal.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static char ProfileFilename[128];
+static int HasProfileFilename;
+static FILE *ProfileFile;
+
+/* DOS 8.3 components avoid successful writes to a silently truncated name.
+ * Reject devices even when they carry an extension. No pattern substitution,
+ * directory creation or on-line merging is supported. */
+static int validDOSProfileName(const char *Name) {
+  uint32_t Start = 0, Length = 0;
+  if (!Name)
+    return 0;
+  while (Length < 128 &&
+         (uint64_t)(uintptr_t)Name + Length <= UINT64_C(65535) && Name[Length])
+    ++Length;
+  if (!Length || Length == 128 ||
+      (uint64_t)(uintptr_t)Name + Length > UINT64_C(65535))
+    return 0;
+  if (Length >= 2 && Name[1] == ':' &&
+      ((Name[0] >= 'A' && Name[0] <= 'Z') ||
+       (Name[0] >= 'a' && Name[0] <= 'z')))
+    Start = 2;
+  if (Name[Start] == '/' || Name[Start] == '\\')
+    ++Start;
+  while (Start < Length) {
+    uint32_t I = Start, Base = 0, Ext = 0;
+    int Dot = 0;
+    char Stem[9] = {0};
+    while (I < Length && Name[I] != '/' && Name[I] != '\\') {
+      char C = Name[I++];
+      if (C == '.') {
+        if (Dot || !Base)
+          return 0;
+        Dot = 1;
+        continue;
+      }
+      if (C >= 'a' && C <= 'z')
+        C -= 'a' - 'A';
+      if (!((C >= 'A' && C <= 'Z') || (C >= '0' && C <= '9') || C == '_' ||
+            C == '-'))
+        return 0;
+      if (Dot) {
+        if (++Ext > 3)
+          return 0;
+      } else {
+        if (Base == 8)
+          return 0;
+        Stem[Base++] = C;
+      }
+    }
+    if (!Base || (Dot && !Ext) || !strcmp(Stem, "CON") ||
+        !strcmp(Stem, "PRN") || !strcmp(Stem, "AUX") || !strcmp(Stem, "NUL") ||
+        (Base == 4 && (!memcmp(Stem, "COM", 3) || !memcmp(Stem, "LPT", 3)) &&
+         Stem[3] >= '1' && Stem[3] <= '9'))
+      return 0;
+    if (I == Length)
+      return 1;
+    Start = I + 1;
+  }
+  return 0;
+}
+
+COMPILER_RT_VISIBILITY void __llvm_profile_set_filename(const char *Name) {
+  HasProfileFilename = Name != NULL;
+  ProfileFilename[0] = 0;
+  if (validDOSProfileName(Name))
+    memcpy(ProfileFilename, Name, strlen(Name) + 1);
+}
+
+static const char *selectedFilename(void) {
+  if (HasProfileFilename)
+    return ProfileFilename;
+  const char *Environment = getenv("LLVM_PROFILE_FILE");
+  return Environment ? Environment : "DEFAULT.RAW";
+}
+
+COMPILER_RT_VISIBILITY const char *__llvm_profile_get_filename(void) {
+  const char *Name = selectedFilename();
+  if (!validDOSProfileName(Name))
+    return NULL;
+  size_t Size = strlen(Name) + 1;
+  char *Copy = (char *)malloc(Size);
+  if (Copy)
+    memcpy(Copy, Name, Size);
+  return Copy;
+}
+
+static uint32_t fileWriter(ProfDataWriter *Writer, ProfDataIOVec *IOVecs,
+                           uint32_t NumIOVecs) {
+  static const uint8_t Zeros[64] = {0};
+  FILE *File = (FILE *)Writer->WriterCtx;
+  for (uint32_t I = 0; I < NumIOVecs; ++I) {
+    uint64_t Length = (uint64_t)IOVecs[I].ElmSize * IOVecs[I].NumElm;
+    const uint8_t *Data = (const uint8_t *)IOVecs[I].Data;
+    if (Length > UINT64_C(32767) ||
+        (Data && (uint64_t)(uintptr_t)Data + Length > UINT64_C(65535)) ||
+        (!Data && Length && !IOVecs[I].UseZeroPadding))
+      return 1;
+    while (Length) {
+      size_t Chunk = (size_t)(Length > 64 ? 64 : Length);
+      if (fwrite(Data ? Data : Zeros, 1, Chunk, File) != Chunk || ferror(File))
+        return 1;
+      Length -= Chunk;
+      if (Data)
+        Data += Chunk;
+    }
+  }
+  return 0;
+}
+
+COMPILER_RT_VISIBILITY int __llvm_profile_write_file(void) {
+  if (lprofProfileDumped())
+    return 0;
+  /* Validate serialization before creating/truncating any requested output. */
+  if (!__llvm_profile_get_size_for_buffer())
+    return -1;
+  const char *Name = selectedFilename();
+  if (!ProfileFile && !validDOSProfileName(Name))
+    return -1;
+  FILE *File = ProfileFile ? ProfileFile : fopen(Name, "wb");
+  if (!File)
+    return -1;
+  ProfDataWriter Writer = {fileWriter, File};
+  int Failed = lprofWriteData(&Writer, 0, 0);
+  /* Always attempt flush/close, preserving an earlier failure. */
+  if (ProfileFile ? fflush(File) : fclose(File))
+    Failed = -1;
+  return Failed ? -1 : 0;
+}
+
+COMPILER_RT_VISIBILITY int __llvm_profile_dump(void) {
+  int Result = __llvm_profile_write_file();
+  if (!Result)
+    lprofSetProfileDumped(1);
+  return Result;
+}
+
+COMPILER_RT_VISIBILITY int __llvm_profile_register_write_file_atexit(void) {
+  return -1; /* Explicit collection only; never claim a successful hook. */
+}
+
+COMPILER_RT_VISIBILITY int __llvm_profile_set_file_object(FILE *File,
+                                                          int EnableMerge) {
+  if (EnableMerge || __llvm_profile_is_continuous_mode_enabled())
+    return 1;
+  ProfileFile = File;
+  return 0;
+}
+
+#elif !defined(__Fuchsia__)
 
 #if defined(__linux__)
 // For fileno(), ftruncate(), getpagesize(), setenv()

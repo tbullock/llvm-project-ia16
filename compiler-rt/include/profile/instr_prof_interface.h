@@ -113,6 +113,9 @@ uint64_t __llvm_profile_get_size_for_buffer(void);
  *
  * \pre \c Buffer is the start of a buffer at least as big as \a
  * __llvm_profile_get_size_for_buffer().
+ * On IA-16, the buffer must be a near object of at most 32767 bytes with a
+ * representable one-past endpoint. Use explicit file streaming for larger
+ * profiles.
  */
 int __llvm_profile_write_buffer(char *Buffer);
 

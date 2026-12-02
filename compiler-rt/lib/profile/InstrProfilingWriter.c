@@ -26,6 +26,132 @@
 #define INSTR_PROF_VALUE_PROF_DATA
 #include "profile/InstrProfData.inc"
 
+#if defined(__IA16__)
+/* The native16 ABI is not the raw32 ABI consumed by LLVM. Describe the
+ * existing raw schema with 32-bit pointer fields solely to assert its layout;
+ * serialize initialized bytes rather than copying native struct padding. */
+#define IntPtrT uint32_t
+typedef struct COMPILER_RT_ALIGNAS(INSTR_PROF_DATA_ALIGNMENT) {
+#define INSTR_PROF_DATA(Type, LLVMType, Name, Initializer) Type Name;
+#include "profile/InstrProfData.inc"
+} RawProfileData32;
+#undef IntPtrT
+_Static_assert(sizeof(RawProfileData32) == 56, "raw32 stride");
+#define RAW_OFFSET(Field, Offset)                                              \
+  _Static_assert(offsetof(RawProfileData32, Field) == Offset, "raw32 " #Field)
+RAW_OFFSET(NameRef, 0);
+RAW_OFFSET(FuncHash, 8);
+RAW_OFFSET(CounterPtr, 16);
+RAW_OFFSET(UniformCounterPtr, 20);
+RAW_OFFSET(BitmapPtr, 24);
+RAW_OFFSET(FunctionPointer, 28);
+RAW_OFFSET(Values, 32);
+RAW_OFFSET(NumCounters, 36);
+RAW_OFFSET(NumValueSites, 40);
+RAW_OFFSET(OffloadDeviceWaveSize, 46);
+RAW_OFFSET(NumBitmapBytes, 48);
+#undef RAW_OFFSET
+
+static uint64_t nearAddress(const void *P) { return (uint64_t)(uintptr_t)P; }
+
+static int nearSpan(const void *Begin, const void *End, uint64_t *Size) {
+  uint64_t B = nearAddress(Begin), E = nearAddress(End);
+  if (E < B || E - B > UINT64_C(32767))
+    return -1;
+  *Size = E - B;
+  return 0;
+}
+
+COMPILER_RT_VISIBILITY uint64_t lprofIA16BufferSize(
+    const __llvm_profile_data *DataBegin, const __llvm_profile_data *DataEnd,
+    const char *CountersBegin, const char *CountersEnd, const char *NamesBegin,
+    const char *NamesEnd) {
+  uint64_t DataSize, CountersSize, NamesSize;
+  if (__llvm_profile_get_version() != INSTR_PROF_RAW_VERSION ||
+      __llvm_profile_is_continuous_mode_enabled() ||
+      nearSpan(DataBegin, DataEnd, &DataSize) ||
+      nearSpan(CountersBegin, CountersEnd, &CountersSize) ||
+      nearSpan(NamesBegin, NamesEnd, &NamesSize) ||
+      DataSize % sizeof(*DataBegin) || CountersSize % sizeof(uint64_t) ||
+      nearAddress(DataBegin) % 8 || nearAddress(CountersBegin) % 8 ||
+      nearAddress(CountersBegin) < nearAddress(DataEnd) ||
+      nearAddress(CountersEnd) - nearAddress(DataBegin) > UINT64_C(32767))
+    return 0;
+  uint64_t NumData = DataSize / sizeof(*DataBegin);
+  for (uint64_t I = 0; I < NumData; ++I) {
+    const __llvm_profile_data *D = DataBegin + (size_t)I;
+    uint64_t R = nearAddress(D->CounterPtr);
+    uint64_t C = nearAddress(D) + R;
+    if (R == 0 || R > UINT64_C(32767) || C % 8 ||
+        C < nearAddress(CountersBegin) || C > nearAddress(CountersEnd) ||
+        D->NumCounters == 0 ||
+        (uint64_t)D->NumCounters * sizeof(uint64_t) >
+            nearAddress(CountersEnd) - C ||
+        D->UniformCounterPtr || D->BitmapPtr || D->FunctionPointer ||
+        D->Values || D->NumBitmapBytes || D->OffloadDeviceWaveSize)
+      return 0;
+    for (uint32_t K = 0; K <= IPVK_Last; ++K)
+      if (D->NumValueSites[K])
+        return 0;
+  }
+  return sizeof(__llvm_profile_header) + NumData * sizeof(RawProfileData32) +
+         CountersSize + NamesSize +
+         __llvm_profile_get_num_padding_bytes(NamesSize);
+}
+
+static void storeRaw32(uint8_t *Bytes, uint32_t Value) {
+  /* Both admitted IA-16 and raw32 are little endian. */
+  memcpy(Bytes, &Value, sizeof(Value));
+}
+
+static int writeIA16Data(ProfDataWriter *Writer,
+                         const __llvm_profile_data *DataBegin,
+                         const __llvm_profile_data *DataEnd,
+                         const char *CountersBegin, const char *CountersEnd,
+                         const char *NamesBegin, const char *NamesEnd) {
+  if (!lprofIA16BufferSize(DataBegin, DataEnd, CountersBegin, CountersEnd,
+                           NamesBegin, NamesEnd))
+    return -1;
+  uint64_t NumData =
+      (nearAddress(DataEnd) - nearAddress(DataBegin)) / sizeof(*DataBegin);
+  uint64_t CountersSize = nearAddress(CountersEnd) - nearAddress(CountersBegin);
+  uint64_t NamesSize = nearAddress(NamesEnd) - nearAddress(NamesBegin);
+  uint64_t CounterOrigin = NumData * sizeof(RawProfileData32);
+  __llvm_profile_header Header = {0};
+  Header.Magic = INSTR_PROF_RAW_MAGIC_32;
+  Header.Version = INSTR_PROF_RAW_VERSION;
+  Header.NumData = NumData;
+  Header.NumCounters = CountersSize / sizeof(uint64_t);
+  Header.CountersDelta = CounterOrigin;
+  Header.NamesSize = NamesSize;
+  Header.ValueKindLast = IPVK_Last;
+  ProfDataIOVec H[] = {{&Header, sizeof(Header), 1, 0}};
+  if (Writer->Write(Writer, H, 1))
+    return -1;
+  for (uint64_t I = 0; I < NumData; ++I) {
+    const __llvm_profile_data *D = DataBegin + (size_t)I;
+    uint8_t Bytes[sizeof(RawProfileData32)] = {0};
+    uint64_t CounterOffset = nearAddress(D) + nearAddress(D->CounterPtr) -
+                             nearAddress(CountersBegin);
+    uint64_t Reference =
+        CounterOrigin + CounterOffset - I * sizeof(RawProfileData32);
+    /* Input bounds prove Reference fits uint32_t. */
+    memcpy(Bytes, D, 16); /* Standard name hash and function hash. */
+    storeRaw32(Bytes + 16, (uint32_t)Reference);
+    storeRaw32(Bytes + 36, D->NumCounters);
+    ProfDataIOVec Record[] = {{Bytes, sizeof(Bytes), 1, 0}};
+    if (Writer->Write(Writer, Record, 1))
+      return -1;
+  }
+  /* Section spans were checked before conversion to size_t. */
+  ProfDataIOVec Sections[] = {
+      {CountersBegin, 1, (size_t)CountersSize, 0},
+      {NamesBegin, 1, (size_t)NamesSize, 0},
+      {NULL, 1, __llvm_profile_get_num_padding_bytes(NamesSize), 1}};
+  return Writer->Write(Writer, Sections, 3) ? -1 : 0;
+}
+#endif
+
 COMPILER_RT_VISIBILITY void (*FreeHook)(void *) = NULL;
 static ProfBufferIO TheBufferIO;
 #define VP_BUFFER_SIZE 8 * 1024
@@ -45,11 +171,23 @@ COMPILER_RT_VISIBILITY uint32_t lprofBufferWriter(ProfDataWriter *This,
   uint32_t I;
   char **Buffer = (char **)&This->WriterCtx;
   for (I = 0; I < NumIOVecs; I++) {
+#if defined(__IA16__)
+    uint64_t WideLength = (uint64_t)IOVecs[I].ElmSize * IOVecs[I].NumElm;
+    if (WideLength > UINT64_C(32767) ||
+        nearAddress(*Buffer) + WideLength > UINT64_C(65535))
+      return 1;
+    size_t Length = (size_t)WideLength;
+#else
     size_t Length = IOVecs[I].ElmSize * IOVecs[I].NumElm;
+#endif
     if (IOVecs[I].Data)
       memcpy(*Buffer, IOVecs[I].Data, Length);
     else if (IOVecs[I].UseZeroPadding) {
+#if defined(__IA16__)
+      memset(*Buffer, 0, Length);
+#else
       /* Allocating the buffer should zero fill. */
+#endif
     }
     *Buffer += Length;
   }
@@ -276,6 +414,14 @@ COMPILER_RT_VISIBILITY int lprofWriteDataImpl(
     const char *NamesEnd, const VTableProfData *VTableBegin,
     const VTableProfData *VTableEnd, const char *VNamesBegin,
     const char *VNamesEnd, int SkipNameDataWrite, uint64_t Version) {
+#if defined(__IA16__)
+  if (VPDataReader || SkipNameDataWrite || Version != INSTR_PROF_RAW_VERSION ||
+      BitmapBegin != BitmapEnd || UniformCountersBegin != UniformCountersEnd ||
+      VTableBegin != VTableEnd || VNamesBegin != VNamesEnd)
+    return -1;
+  return writeIA16Data(Writer, DataBegin, DataEnd, CountersBegin, CountersEnd,
+                       NamesBegin, NamesEnd);
+#else
   /* Calculate size of sections. */
   const uint64_t DataSectionSize =
       __llvm_profile_get_data_size(DataBegin, DataEnd);
@@ -387,6 +533,7 @@ COMPILER_RT_VISIBILITY int lprofWriteDataImpl(
     return 0;
 
   return writeValueProfData(Writer, VPDataReader, DataBegin, DataEnd);
+#endif
 }
 
 /*

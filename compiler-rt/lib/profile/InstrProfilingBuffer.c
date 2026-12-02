@@ -66,7 +66,12 @@ uint64_t __llvm_profile_get_size_for_buffer(void) {
 COMPILER_RT_VISIBILITY
 uint64_t __llvm_profile_get_num_data(const __llvm_profile_data *Begin,
                                      const __llvm_profile_data *End) {
+#if defined(__IA16__)
+  uint64_t BeginI = (uint64_t)(uintptr_t)Begin;
+  uint64_t EndI = (uint64_t)(uintptr_t)End;
+#else
   intptr_t BeginI = (intptr_t)Begin, EndI = (intptr_t)End;
+#endif
   return ((EndI + sizeof(__llvm_profile_data) - 1) - BeginI) /
          sizeof(__llvm_profile_data);
 }
@@ -105,7 +110,12 @@ COMPILER_RT_VISIBILITY size_t __llvm_profile_counter_entry_size(void) {
 
 COMPILER_RT_VISIBILITY
 uint64_t __llvm_profile_get_num_counters(const char *Begin, const char *End) {
+#if defined(__IA16__)
+  uint64_t BeginI = (uint64_t)(uintptr_t)Begin;
+  uint64_t EndI = (uint64_t)(uintptr_t)End;
+#else
   intptr_t BeginI = (intptr_t)Begin, EndI = (intptr_t)End;
+#endif
   return ((EndI + __llvm_profile_counter_entry_size() - 1) - BeginI) /
          __llvm_profile_counter_entry_size();
 }
@@ -203,6 +213,13 @@ uint64_t __llvm_profile_get_size_for_buffer_internal(
     const char *BitmapEnd, const char *NamesBegin, const char *NamesEnd,
     const VTableProfData *VTableBegin, const VTableProfData *VTableEnd,
     const char *VNamesBegin, const char *VNamesEnd) {
+#if defined(__IA16__)
+  if (BitmapBegin != BitmapEnd || VTableBegin != VTableEnd ||
+      VNamesBegin != VNamesEnd)
+    return 0;
+  return lprofIA16BufferSize(DataBegin, DataEnd, CountersBegin, CountersEnd,
+                             NamesBegin, NamesEnd);
+#else
   /* Match logic in __llvm_profile_write_buffer(). */
   const uint64_t NamesSize = (NamesEnd - NamesBegin) * sizeof(char);
   uint64_t DataSize = __llvm_profile_get_data_size(DataBegin, DataEnd);
@@ -235,6 +252,7 @@ uint64_t __llvm_profile_get_size_for_buffer_internal(
          PaddingBytesAfterBitmapBytes + PaddingBytesAfterUniformCounters +
          NamesSize + PaddingBytesAfterNames + VTableSize +
          PaddingBytesAfterVTable + VNameSize + PaddingBytesAfterVNames;
+#endif
 }
 
 COMPILER_RT_VISIBILITY
@@ -244,6 +262,12 @@ void initBufferWriter(ProfDataWriter *BufferWriter, char *Buffer) {
 }
 
 COMPILER_RT_VISIBILITY int __llvm_profile_write_buffer(char *Buffer) {
+#if defined(__IA16__)
+  uint64_t Size = __llvm_profile_get_size_for_buffer();
+  if (!Buffer || Size == 0 || Size > UINT64_C(32767) ||
+      (uint64_t)(uintptr_t)Buffer + Size > UINT64_C(65535))
+    return -1;
+#endif
   ProfDataWriter BufferWriter;
   initBufferWriter(&BufferWriter, Buffer);
   return lprofWriteData(&BufferWriter, 0, 0);
@@ -254,6 +278,13 @@ COMPILER_RT_VISIBILITY int __llvm_profile_write_buffer_internal(
     const __llvm_profile_data *DataEnd, const char *CountersBegin,
     const char *CountersEnd, const char *BitmapBegin, const char *BitmapEnd,
     const char *NamesBegin, const char *NamesEnd) {
+#if defined(__IA16__)
+  uint64_t Size = lprofIA16BufferSize(DataBegin, DataEnd, CountersBegin,
+                                      CountersEnd, NamesBegin, NamesEnd);
+  if (!Buffer || Size == 0 || Size > UINT64_C(32767) ||
+      (uint64_t)(uintptr_t)Buffer + Size > UINT64_C(65535))
+    return -1;
+#endif
   ProfDataWriter BufferWriter;
   initBufferWriter(&BufferWriter, Buffer);
   // Set virtual table arguments to NULL since they are not supported yet.

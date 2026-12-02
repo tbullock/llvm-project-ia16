@@ -212,4 +212,13 @@ int lprofWriteOneBinaryId(ProfDataWriter *Writer, uint64_t BinaryIdLen,
                           const uint8_t *BinaryIdData,
                           uint64_t BinaryIdPadding);
 
+#if defined(__IA16__)
+/* Validate native16 metadata and return the standard raw32 serialized size.
+ * Zero means invalid input. All arithmetic precedes native narrowing. */
+uint64_t lprofIA16BufferSize(const __llvm_profile_data *DataBegin,
+                             const __llvm_profile_data *DataEnd,
+                             const char *CountersBegin, const char *CountersEnd,
+                             const char *NamesBegin, const char *NamesEnd);
+#endif
+
 #endif

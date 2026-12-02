@@ -1061,6 +1061,61 @@ set(ve_SOURCES
 
 set(m68k_SOURCES ${GENERIC_SOURCES})
 
+# Keep the IA-16 list explicit: generic builtins are admitted only after their
+# 16-bit ABI lowering and transitive runtime dependencies are validated.
+set(ia16_SOURCES
+  adddf3.c
+  addsf3.c
+  ashldi3.c
+  ashrdi3.c
+  comparedf2.c
+  comparesf2.c
+  divdf3.c
+  divdi3.c
+  divsf3.c
+  divsi3.c
+  extendsfdf2.c
+  fixdfdi.c
+  fixdfsi.c
+  fixsfdi.c
+  fixsfsi.c
+  fixunsdfdi.c
+  fixunsdfsi.c
+  fixunssfdi.c
+  fixunssfsi.c
+  floatdidf.c
+  floatdisf.c
+  floatsidf.c
+  floatsisf.c
+  floatundidf.c
+  floatundisf.c
+  floatunsidf.c
+  floatunsisf.c
+  fp_mode.c
+  lshrdi3.c
+  moddi3.c
+  modsi3.c
+  muldf3.c
+  muldi3.c
+  mulsf3.c
+  subdf3.c
+  subsf3.c
+  truncdfsf2.c
+  udivdi3.c
+  udivmoddi4.c
+  udivsi3.c
+  umoddi3.c
+  umodsi3.c
+  ia16/ashlsi3.S
+  ia16/ashrsi3.S
+  ia16/divhi3.S
+  ia16/lshrsi3.S
+  ia16/memcpy.c
+  ia16/memmove.c
+  ia16/memset.c
+  ia16/modhi3.S
+)
+
 add_custom_target(builtins)
 set_target_properties(builtins PROPERTIES FOLDER "compiler-rt/Metatargets")
 
