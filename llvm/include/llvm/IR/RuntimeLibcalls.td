@@ -5327,13 +5327,10 @@ def : LibraryExclusion<"libm", isWasm, [sincos, sincosf, sincosl]>;
 // Legacy Default Runtime Libcalls
 //===----------------------------------------------------------------------===//
 
-// IA-16 uses the compiler-rt/libgcc-compatible helper names for multiword
-// integer operations and software floating point. Its hosted sysroot provides
-// the libc entries from the same default set.
+// IA-16 uses the generic compiler-rt and hosted C library calls.
 def isIA16 : RuntimeLibcallAvailability<(all_of IsIA16)>;
-def IA16SystemLibrary
-    : SystemRuntimeLibrary<isIA16,
-      (add DefaultRuntimeLibcallImpls, DefaultStackProtector)>;
+def IA16SystemLibrary : SystemRuntimeLibrary<isIA16,
+  ["compiler-rt", "libatomic", "llvm-client-runtime", "libm", "libc", "unwind"]>;
 
 // TODO: Should make every target explicit.
 def isDefaultLibcallArch : RuntimeLibcallAvailability<
