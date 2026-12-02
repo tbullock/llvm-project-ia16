@@ -45,8 +45,8 @@ public:
   MVT getScalarShiftAmountTy(const DataLayout &, EVT) const override {
     return MVT::i8;
   }
-  MVT::SimpleValueType getCmpLibcallReturnType() const override {
-    return MVT::i16;
+  IntegerType *getCmpLibcallReturnType(LLVMContext &Ctx) const override {
+    return Type::getInt16Ty(Ctx);
   }
 
   MachineBasicBlock *

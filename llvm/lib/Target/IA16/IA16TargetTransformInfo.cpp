@@ -59,14 +59,16 @@ IA16TTIImpl::legalizedHelperCost(uint32_t ArgumentWords, uint32_t ResultWords,
 InstructionCost IA16TTIImpl::getArithmeticInstrCost(
     unsigned Opcode, Type *Ty, TTI::TargetCostKind CostKind,
     TTI::OperandValueInfo Opd1Info, TTI::OperandValueInfo Opd2Info,
-    ArrayRef<const Value *> Args, const Instruction *CxtI) const {
+    ArrayRef<const Value *> Args, const Instruction *CxtI,
+    const TargetLibraryInfo *TLibInfo, ArrayRef<const Value *> Scalars) const {
   if (isa<ScalableVectorType>(Ty))
     return InstructionCost::getInvalid();
   if (auto *VT = dyn_cast<FixedVectorType>(Ty)) {
     SmallVector<Type *> Types(Args.size(), Ty);
     return VT->getNumElements() *
                getArithmeticInstrCost(Opcode, VT->getElementType(), CostKind,
-                                      Opd1Info, Opd2Info, {}, nullptr) +
+                                      Opd1Info, Opd2Info, {}, nullptr,
+                                      TLibInfo) +
            getScalarizationOverhead(VT, Args, Types, CostKind);
   }
   if (Ty->isFloatTy() || Ty->isDoubleTy()) {
@@ -83,7 +85,8 @@ InstructionCost IA16TTIImpl::getArithmeticInstrCost(
   if (!Ty->isIntegerTy() ||
       (Bits != 8 && Bits != 16 && Bits != 32 && Bits != 64))
     return BaseT::getArithmeticInstrCost(Opcode, Ty, CostKind, Opd1Info,
-                                         Opd2Info, Args, CxtI);
+                                         Opd2Info, Args, CxtI, TLibInfo,
+                                         Scalars);
   const uint32_t Words = divideCeil(Bits, uint32_t(16));
   const bool Size = CostKind == TTI::TCK_CodeSize;
   const Value *RHS = Args.size() == 2 ? Args[1] : nullptr;
@@ -97,7 +100,7 @@ InstructionCost IA16TTIImpl::getArithmeticInstrCost(
       const Value *ShiftArgs[] = {nullptr, ConstantInt::get(Ty, Log)};
       return getArithmeticInstrCost(
           Opcode == Instruction::Mul ? Instruction::Shl : Instruction::LShr, Ty,
-          CostKind, Opd1Info, Opd2Info, ShiftArgs);
+          CostKind, Opd1Info, Opd2Info, ShiftArgs, nullptr, TLibInfo);
     }
     if (Opcode == Instruction::URem)
       return Log == 0 ? 0 : Words;
@@ -105,7 +108,8 @@ InstructionCost IA16TTIImpl::getArithmeticInstrCost(
   switch (Opcode) {
   default:
     return BaseT::getArithmeticInstrCost(Opcode, Ty, CostKind, Opd1Info,
-                                         Opd2Info, Args, CxtI);
+                                         Opd2Info, Args, CxtI, TLibInfo,
+                                         Scalars);
   case Instruction::Add:
   case Instruction::Sub:
   case Instruction::And:

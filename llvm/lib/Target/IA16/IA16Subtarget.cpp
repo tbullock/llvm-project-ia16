@@ -125,8 +125,9 @@ static SDValue emitIA16MemoryCall(SelectionDAG &DAG, const SDLoc &DL,
 SDValue IA16SelectionDAGInfo::EmitTargetCodeForMemcpy(
     SelectionDAG &DAG, const SDLoc &DL, SDValue Chain, SDValue Dst, SDValue Src,
     SDValue Size, Align DstAlign, Align SrcAlign, bool IsVolatile,
-    bool AlwaysInline, MachinePointerInfo DstInfo,
+    bool AlwaysInline, bool &IsTailCall, MachinePointerInfo DstInfo,
     MachinePointerInfo SrcInfo) const {
+  IsTailCall = false;
   if (AlwaysInline)
     return SDValue();
   if (DstInfo.getAddrSpace() == 0 && SrcInfo.getAddrSpace() == 0 &&
@@ -140,7 +141,9 @@ SDValue IA16SelectionDAGInfo::EmitTargetCodeForMemcpy(
 SDValue IA16SelectionDAGInfo::EmitTargetCodeForMemmove(
     SelectionDAG &DAG, const SDLoc &DL, SDValue Chain, SDValue Dst, SDValue Src,
     SDValue Size, Align DstAlign, Align SrcAlign, bool IsVolatile,
-    MachinePointerInfo DstInfo, MachinePointerInfo SrcInfo) const {
+    bool &IsTailCall, MachinePointerInfo DstInfo,
+    MachinePointerInfo SrcInfo) const {
+  IsTailCall = false;
   if (DstInfo.getAddrSpace() == 0 && SrcInfo.getAddrSpace() == 0 &&
       hasNearDefaultData(DAG))
     return SDValue();
@@ -152,7 +155,8 @@ SDValue IA16SelectionDAGInfo::EmitTargetCodeForMemmove(
 SDValue IA16SelectionDAGInfo::EmitTargetCodeForMemset(
     SelectionDAG &DAG, const SDLoc &DL, SDValue Chain, SDValue Dst, SDValue Src,
     SDValue Size, Align Alignment, bool IsVolatile, bool AlwaysInline,
-    MachinePointerInfo DstInfo) const {
+    bool &IsTailCall, MachinePointerInfo DstInfo) const {
+  IsTailCall = false;
   if (AlwaysInline)
     return SDValue();
   if (DstInfo.getAddrSpace() == 0 && hasNearDefaultData(DAG))
