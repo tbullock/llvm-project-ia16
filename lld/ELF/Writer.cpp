@@ -12,6 +12,7 @@
 #include "BPSectionOrderer.h"
 #include "CallGraphSort.h"
 #include "Config.h"
+#include "IA16CodeBanks.h"
 #include "InputFiles.h"
 #include "LinkerScript.h"
 #include "MapFile.h"
@@ -305,6 +306,8 @@ template <class ELFT> void Writer<ELFT>::run() {
   // to the string table, and add entries to .got and .plt.
   // finalizeSections does that.
   finalizeSections();
+  if (ctx.arg.ia16AutoCodeBanks)
+    checkIA16CodeBanks(ctx);
   checkExecuteOnly();
   checkExecuteOnlyReport();
 

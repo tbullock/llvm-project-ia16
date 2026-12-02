@@ -812,6 +812,7 @@ SmallVector<SectionPattern, 0> ScriptParser::readInputSectionsList() {
     }
 
     StringMatcher SectionMatcher;
+    bool ia16CodePool = excludeFilePat.empty();
     // Break if the next token is ), EXCLUDE_FILE, or SORT*.
     while (!errCount(ctx) && peekSortKind() == SortSectionPolicy::Default) {
       StringRef s = peek();
@@ -824,12 +825,16 @@ SmallVector<SectionPattern, 0> ScriptParser::readInputSectionsList() {
         setError("section pattern is expected");
         break;
       }
-      SectionMatcher.addPattern(readName());
+      StringRef pattern = readName();
+      ia16CodePool &= pattern == ".text" || pattern == ".text.*" ||
+                      pattern == ".fartext" || pattern == ".fartext.*";
+      SectionMatcher.addPattern(pattern);
     }
 
-    if (!SectionMatcher.empty())
+    if (!SectionMatcher.empty()) {
       ret.push_back({std::move(excludeFilePat), std::move(SectionMatcher)});
-    else if (excludeFilePat.empty())
+      ret.back().ia16CodePoolPattern = ia16CodePool;
+    } else if (excludeFilePat.empty())
       break;
     else
       setError("section pattern is expected");

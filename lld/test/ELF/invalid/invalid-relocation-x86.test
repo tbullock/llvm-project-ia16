@@ -1,0 +1,64 @@
+# REQUIRES: x86
+# RUN: yaml2obj --docnum=1 %s -o %t.alloc.o
+# RUN: rm -f %t.alloc
+# RUN: not ld.lld -m elf_i386 --entry=0 %t.alloc.o -o %t.alloc 2>&1 | FileCheck %s --check-prefix=ALLOC --implicit-check-not="internal linker error"
+# RUN: not test -e %t.alloc
+# RUN: yaml2obj --docnum=2 %s -o %t.nonalloc.o
+# RUN: rm -f %t.nonalloc
+# RUN: not ld.lld -m elf_i386 --entry=0 %t.nonalloc.o -o %t.nonalloc 2>&1 | FileCheck %s --check-prefix=NONALLOC --implicit-check-not="internal linker error"
+# RUN: not test -e %t.nonalloc
+# RUN: ld.lld -m elf_i386 -r %t.alloc.o -o %t.reloc.o
+# RUN: llvm-readobj --relocations %t.reloc.o | FileCheck %s --check-prefix=RELOCATABLE
+
+# ALLOC-COUNT-1: error: {{.*}}:(.data+0x0): unknown relocation (48) against symbol target
+# NONALLOC-COUNT-1: error: {{.*}}:(.debug_data+0x0): unknown relocation (48) against symbol target
+# RELOCATABLE: Section ({{.*}}) .rel.data {
+# RELOCATABLE-NEXT: 0x0 Unknown target
+# RELOCATABLE-NEXT: }
+
+--- !ELF
+FileHeader:
+  Class: ELFCLASS32
+  Data: ELFDATA2LSB
+  Type: ET_REL
+  Machine: EM_386
+Sections:
+  - Name: .data
+    Type: SHT_PROGBITS
+    Flags: [ SHF_ALLOC ]
+    Content: "00000000"
+  - Name: .rel.data
+    Type: SHT_REL
+    Link: .symtab
+    Info: .data
+    Relocations:
+      - Offset: 0
+        Symbol: target
+        Type: 0x30
+Symbols:
+  - Name: target
+    Index: SHN_ABS
+    Value: 1
+
+--- !ELF
+FileHeader:
+  Class: ELFCLASS32
+  Data: ELFDATA2LSB
+  Type: ET_REL
+  Machine: EM_386
+Sections:
+  - Name: .debug_data
+    Type: SHT_PROGBITS
+    Content: "00000000"
+  - Name: .rel.debug_data
+    Type: SHT_REL
+    Link: .symtab
+    Info: .debug_data
+    Relocations:
+      - Offset: 0
+        Symbol: target
+        Type: 0x30
+Symbols:
+  - Name: target
+    Index: SHN_ABS
+    Value: 1

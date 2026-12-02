@@ -232,10 +232,25 @@ protected:
 public:
   // Name of source file obtained from STT_FILE, if present.
   StringRef sourceFile;
+  // NUL-terminated descriptor from a recognized .note.ia16.abi record,
+  // excluding the trailing NUL. Empty when this object records no IA-16 ABI.
+  StringRef ia16AbiVersion;
+  // Per-object AS2 declarations, including explicitly huge objects in models
+  // whose default data pointers are near or far.
+  llvm::DenseSet<StringRef> ia16HugeObjects;
+  // Canonical rt1 environment/model identity, excluding its terminating NUL.
+  StringRef ia16RuntimeIdentity;
+  // Explicit mode from a recognized .note.ia16.mode record. An absent value
+  // does not establish a mode, preserving compatibility with handwritten and
+  // older IA-16 objects.
+  std::optional<bool> ia16ProtectedMode;
   uint32_t andFeatures = 0;
   bool hasCommonSyms = false;
   std::optional<AArch64PauthAbiCoreInfo> aarch64PauthAbiCoreInfo;
 };
+
+bool isIA16PMTestRuntimeIdentity(StringRef identity);
+bool isIA16RuntimeIdentity(StringRef identity);
 
 // .o file.
 template <class ELFT> class ObjFile : public ELFFileBase {

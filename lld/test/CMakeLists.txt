@@ -49,6 +49,7 @@ if (NOT LLD_BUILT_STANDALONE)
     llvm-ar
     llvm-as
     llvm-bcanalyzer
+    llvm-cat
     llvm-cgdata
     llvm-config
     llvm-cvtres

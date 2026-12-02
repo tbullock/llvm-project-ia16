@@ -6,8 +6,10 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "IA16CodeBanks.h"
 #include "OutputSections.h"
 #include "RelocScan.h"
+#include "SymbolTable.h"
 #include "Symbols.h"
 #include "SyntheticSections.h"
 #include "Target.h"
@@ -27,6 +29,9 @@ public:
   RelExpr getRelExpr(RelType type, const Symbol &s,
                      const uint8_t *loc) const override;
   int64_t getImplicitAddend(const uint8_t *buf, RelType type) const override;
+  bool needsRelocationFieldValidation() const override { return true; }
+  bool validateRelocation(InputSectionBase &sec, RelType type,
+                          uint64_t offset) const override;
   void writeGotPltHeader(uint8_t *buf) const override;
   RelType getDynRel(RelType type) const override;
   void writeGotPlt(uint8_t *buf, const Symbol &s) const override;
@@ -86,6 +91,25 @@ RelExpr X86::getRelExpr(RelType type, const Symbol &s,
   case R_386_8:
   case R_386_16:
   case R_386_32:
+  case R_386_HUGE8:
+  case R_386_CODEOFF16:
+  case R_386_CODESEG16:
+  case R_386_FAR32:
+  case R_386_HUGE32:
+  case R_386_PHUGE32:
+  case R_386_PFAR32:
+  case R_386_PDATASEL16:
+  case R_386_PLINEARHI16:
+  case R_386_PHUGE_ABI:
+  case R_386_PLOW8:
+  case R_386_PLOW16:
+  case R_386_PCALL16:
+  case R_386_PCODE16:
+  case R_386_OFF16:
+  case R_386_SEL16:
+  case R_386_SEG16:
+  case R_386_SUB16:
+  case R_386_SUB32:
     return R_ABS;
   case R_386_TLS_LDO_32:
     return R_DTPREL;
@@ -188,6 +212,12 @@ void X86::scanSectionImpl(InputSectionBase &sec, Relocs<RelTy> rels,
     Symbol &sym = sec.file->getSymbol(symIdx);
     uint64_t offset = rel.r_offset;
     RelType type = rel.getType(false);
+    if (type == R_386_PCALL16 || type == R_386_PCODE16 || type == R_386_OFF16 ||
+        type == R_386_SEL16) {
+      if (ctx.ia16OutputProtectedMode != true)
+        Err(ctx) << sec.getLocation(offset) << ": relocation " << type
+                 << " requires explicitly protected IA-16 output";
+    }
     if (sym.isUndefined() && symIdx != 0 &&
         rs.maybeReportUndefined(cast<Undefined>(sym), offset))
       continue;
@@ -201,6 +231,25 @@ void X86::scanSectionImpl(InputSectionBase &sec, Relocs<RelTy> rels,
     case R_386_8:
     case R_386_16:
     case R_386_32:
+    case R_386_HUGE8:
+    case R_386_CODEOFF16:
+    case R_386_CODESEG16:
+    case R_386_FAR32:
+    case R_386_HUGE32:
+    case R_386_PHUGE32:
+    case R_386_PFAR32:
+    case R_386_PDATASEL16:
+    case R_386_PLINEARHI16:
+    case R_386_PHUGE_ABI:
+    case R_386_PLOW8:
+    case R_386_PLOW16:
+    case R_386_PCALL16:
+    case R_386_PCODE16:
+    case R_386_OFF16:
+    case R_386_SEL16:
+    case R_386_SEG16:
+    case R_386_SUB16:
+    case R_386_SUB32:
       expr = R_ABS;
       break;
 
@@ -299,11 +348,29 @@ void X86::scanSection(InputSectionBase &sec, unsigned shard) {
 
 int64_t X86::getImplicitAddend(const uint8_t *buf, RelType type) const {
   switch (type) {
+  case R_386_PCALL16:
+    return 0;
+  case R_386_PLOW8:
   case R_386_8:
   case R_386_PC8:
+  case R_386_HUGE8:
     return SignExtend64<8>(*buf);
+  case R_386_PCODE16:
+  case R_386_OFF16:
+    // Protected descriptor offsets and their object-relative addends are
+    // unsigned 16-bit quantities.  In particular, 0x8000..0xffff must not be
+    // interpreted as negative REL addends.
+    return read16le(buf);
+  case R_386_CODEOFF16:
+  case R_386_CODESEG16:
+  case R_386_PLOW16:
   case R_386_16:
   case R_386_PC16:
+  case R_386_SEL16:
+  case R_386_PDATASEL16:
+  case R_386_PLINEARHI16:
+  case R_386_SEG16:
+  case R_386_SUB16:
     return SignExtend64<16>(read16le(buf));
   case R_386_32:
   case R_386_GLOB_DAT:
@@ -315,6 +382,12 @@ int64_t X86::getImplicitAddend(const uint8_t *buf, RelType type) const {
   case R_386_PC32:
   case R_386_PLT32:
   case R_386_RELATIVE:
+  case R_386_SUB32:
+  case R_386_FAR32:
+  case R_386_HUGE32:
+  case R_386_PHUGE32:
+  case R_386_PFAR32:
+  case R_386_PHUGE_ABI:
   case R_386_TLS_GOTDESC:
   case R_386_TLS_DESC_CALL:
   case R_386_TLS_DTPMOD32:
@@ -338,13 +411,308 @@ int64_t X86::getImplicitAddend(const uint8_t *buf, RelType type) const {
     // These relocations are defined as not having an implicit addend.
     return 0;
   default:
-    InternalErr(ctx, buf) << "cannot read addend for relocation " << type;
+    // getRelExpr diagnoses unknown relocations and returns R_NONE. Use a dummy
+    // addend until that happens because REL processing reads the addend first.
     return 0;
   }
 }
 
+bool X86::validateRelocation(InputSectionBase &sec, RelType type,
+                             uint64_t offset) const {
+  if ((type == R_386_PCALL16 || type == R_386_PCODE16 || type == R_386_OFF16 ||
+       type == R_386_SEL16) &&
+      ctx.ia16OutputProtectedMode != true) {
+    ErrAlways(ctx) << sec.getLocation(offset) << ": relocation " << type
+                   << " requires explicitly protected IA-16 output";
+    return false;
+  }
+  if ((type == R_386_FAR32 || type == R_386_HUGE32 || type == R_386_CODEOFF16 ||
+       type == R_386_CODESEG16) &&
+      ctx.ia16OutputProtectedMode == true) {
+    ErrAlways(ctx) << sec.getLocation(offset) << ": relocation " << type
+                   << " is invalid in IA-16 protected-mode output";
+    return false;
+  }
+
+  if (type >= R_386_PHUGE32 && type <= R_386_PLOW16 && !ctx.ia16LinearHuge) {
+    ErrAlways(ctx) << sec.getLocation(offset)
+                   << ": protected huge relocation requires ABI 0.6";
+    return false;
+  }
+  if (type == R_386_PCODE16 && (sec.flags & SHF_EXECINSTR) &&
+      !(sec.flags & SHF_ALLOC)) {
+    ErrAlways(ctx) << sec.getLocation(offset)
+                   << ": protected near-code reference requires an allocated "
+                      "executable input";
+    return false;
+  }
+  if (type == R_386_PCALL16) {
+    if (sec.type != SHT_PROGBITS ||
+        (sec.flags & (SHF_ALLOC | SHF_EXECINSTR)) !=
+            (SHF_ALLOC | SHF_EXECINSTR) ||
+        offset >= sec.getSize()) {
+      ErrAlways(ctx) << sec.getLocation(offset)
+                     << ": protected near-call marker requires an executable "
+                        "input instruction";
+      return false;
+    }
+    return true;
+  }
+  unsigned fieldSize;
+  switch (type) {
+  case R_386_PLOW8:
+  case R_386_HUGE8:
+    fieldSize = 1;
+    break;
+  case R_386_PLOW16:
+  case R_386_CODEOFF16:
+  case R_386_CODESEG16:
+  case R_386_SEG16:
+  case R_386_SUB16:
+  case R_386_PCODE16:
+  case R_386_OFF16:
+  case R_386_SEL16:
+  case R_386_PDATASEL16:
+  case R_386_PLINEARHI16:
+    fieldSize = 2;
+    break;
+  case R_386_SUB32:
+  case R_386_FAR32:
+  case R_386_HUGE32:
+  case R_386_PHUGE32:
+  case R_386_PFAR32:
+  case R_386_PHUGE_ABI:
+    fieldSize = 4;
+    break;
+  default:
+    return true;
+  }
+
+  const uint64_t sectionSize = sec.getSize();
+  const uint64_t available = offset < sectionSize ? sectionSize - offset : 0;
+  if (offset > sectionSize || fieldSize > available) {
+    ErrAlways(ctx) << sec.getLocation(offset) << ": relocation " << type
+                   << " requires a " << fieldSize
+                   << "-byte field, but the section has " << available
+                   << " bytes available";
+    return false;
+  }
+
+  // These IA-16 ELF REL relocations obtain their addends from the relocated
+  // field. SHT_NOBITS has a logical size but no backing contents, so accepting
+  // one would make addend extraction dereference a null buffer.
+  if (sec.type == SHT_NOBITS) {
+    ErrAlways(ctx) << sec.getLocation(offset) << ": relocation " << type
+                   << " requires an initialized field and cannot be used in "
+                      "an SHT_NOBITS section";
+    return false;
+  }
+
+  // IA-16 uses ELF REL, so the selector addend is the original field.  Check
+  // this object-format invariant before GC, relocation scanning, or -r raw
+  // relocation copying can bypass the final relocation path.
+  if ((type == R_386_SEL16 || type == R_386_CODESEG16 ||
+       type == R_386_PDATASEL16 || type == R_386_PLINEARHI16) &&
+      read16le(sec.content().data() + offset) != 0) {
+    ErrAlways(ctx) << sec.getLocation(offset) << ": relocation " << type
+                   << " requires a zero field addend";
+    return false;
+  }
+  if (type == R_386_PHUGE_ABI && read32le(sec.content().data() + offset) != 0) {
+    ErrAlways(ctx) << sec.getLocation(offset)
+                   << ": protected huge feature requires a zero addend";
+    return false;
+  }
+  return true;
+}
+
+bool elf::isIA16NearCodeTarget(const Symbol &symbol, int64_t addend) {
+  const auto *defined = dyn_cast<Defined>(&symbol);
+  const auto *input =
+      defined ? dyn_cast_or_null<InputSectionBase>(defined->section) : nullptr;
+  return input &&
+         (input->flags & (SHF_ALLOC | SHF_EXECINSTR)) ==
+             (SHF_ALLOC | SHF_EXECINSTR) &&
+         defined->value < input->getSize() &&
+         (addend >= 0 ? uint64_t(addend) < input->getSize() - defined->value
+                      : uint64_t(-(addend + 1)) + 1 <= defined->value);
+}
+
+// Protected VMAs encode selector:offset. Legacy one-bank scripts need no
+// policy symbol: the entry code selector designates their implicit AS4 bank.
+static uint64_t protectedNearCodeBase(Ctx &ctx) {
+  if (const Symbol *base = ctx.symtab->find("__ia16_code_base"))
+    if (base->isDefined())
+      return base->getVA(ctx);
+  if (const Symbol *entry = ctx.symtab->find(ctx.arg.entry))
+    if (OutputSection *out = entry->getOutputSection())
+      if (out->flags & SHF_EXECINSTR)
+        return out->addr & ~uint64_t(0xffff);
+  uint64_t entryAddress;
+  if (!StringRef(ctx.arg.entry).getAsInteger(0, entryAddress))
+    for (OutputSection *out : ctx.outputSections)
+      if ((out->flags & (SHF_ALLOC | SHF_EXECINSTR)) ==
+              (SHF_ALLOC | SHF_EXECINSTR) &&
+          entryAddress >= out->addr && entryAddress - out->addr < out->size)
+        return entryAddress & ~uint64_t(0xffff);
+  uint64_t base = UINT64_MAX;
+  for (OutputSection *out : ctx.outputSections)
+    if ((out->flags & (SHF_ALLOC | SHF_EXECINSTR)) ==
+            (SHF_ALLOC | SHF_EXECINSTR) &&
+        out->size)
+      base = std::min(base, out->addr & ~uint64_t(0xffff));
+  return base;
+}
+
+static bool protectedExecutableOutput(const OutputSection *out) {
+  return out && out->type == SHT_PROGBITS &&
+         (out->flags & (SHF_ALLOC | SHF_EXECINSTR)) ==
+             (SHF_ALLOC | SHF_EXECINSTR) &&
+         out->ptLoad && (out->ptLoad->p_flags & PF_X);
+}
+
 void X86::relocate(uint8_t *loc, const Relocation &rel, uint64_t val) const {
+  if ((rel.type == R_386_FAR32 || rel.type == R_386_HUGE32 ||
+       rel.type == R_386_CODEOFF16 || rel.type == R_386_CODESEG16) &&
+      ctx.ia16OutputProtectedMode.value_or(false)) {
+    Err(ctx) << getErrorLoc(ctx, loc) << "relocation " << rel.type
+             << " is invalid in IA-16 protected-mode output";
+    return;
+  }
+  if (rel.type == R_386_SEG16 && ctx.ia16OutputProtectedMode.value_or(false)) {
+    Err(ctx) << getErrorLoc(ctx, loc)
+             << "relocation R_386_SEG16 is invalid in IA-16 protected-mode "
+                "output";
+    return;
+  }
+
+  if ((rel.type == R_386_PCALL16 || rel.type == R_386_PCODE16 ||
+       rel.type == R_386_OFF16 || rel.type == R_386_SEL16) &&
+      ctx.ia16OutputProtectedMode != true) {
+    Err(ctx) << getErrorLoc(ctx, loc) << "relocation " << rel.type
+             << " requires explicitly protected IA-16 output";
+    return;
+  }
+
+  if (rel.type >= R_386_PHUGE32 && rel.type <= R_386_PLOW16 &&
+      !ctx.ia16LinearHuge) {
+    Err(ctx) << getErrorLoc(ctx, loc)
+             << "protected huge relocation requires ABI 0.6";
+    return;
+  }
   switch (rel.type) {
+  case R_386_PHUGE_ABI:
+    if (rel.addend != 0 || val != 0) {
+      Err(ctx) << getErrorLoc(ctx, loc)
+               << "invalid protected huge feature marker";
+      return;
+    }
+    write32le(loc, 0x50480600);
+    break;
+  case R_386_PHUGE32:
+  case R_386_PFAR32:
+  case R_386_PDATASEL16:
+  case R_386_PLINEARHI16:
+  case R_386_PLOW8:
+  case R_386_PLOW16: {
+    OutputSection *Sec = rel.sym ? rel.sym->getOutputSection() : nullptr;
+    bool NearBase = rel.sym &&
+                    (rel.sym->getName() == "__ia16_data_base" ||
+                     rel.sym->getName() == "__ia16_stack_base") &&
+                    rel.sym->isDefined();
+    if ((!Sec && !NearBase) || (Sec && (Sec->flags & SHF_EXECINSTR))) {
+      Err(ctx) << getErrorLoc(ctx, loc)
+               << "protected huge data relocation requires a data symbol";
+      return;
+    }
+    int64_t Base = static_cast<int64_t>(val - rel.addend);
+    int64_t Addend = rel.addend;
+    int64_t ObjectStart = Base;
+    bool Low = rel.type == R_386_PLOW8 || rel.type == R_386_PLOW16;
+    if (Low && !NearBase) {
+      // A narrow integer field preserves only its modular addend. Check the
+      // base below, without treating the discarded high bits as a pointer.
+      if (Base <= 0 || Base >= 0x10000000) {
+        Err(ctx)
+            << getErrorLoc(ctx, loc)
+            << "protected huge narrow observation has an invalid data base";
+        return;
+      }
+      if (rel.type == R_386_PLOW8)
+        *loc = (Base + Addend) & 0xff;
+      else
+        write16le(loc, (Base + Addend) & 0xffff);
+      break;
+    }
+    if (NearBase) {
+      if (!Base || (Base & 0xfffff) || Base > 0xfff00000 || Addend <= 0 ||
+          Addend > 0xffff) {
+        Err(ctx) << getErrorLoc(ctx, loc)
+                 << "invalid protected huge near integer constructor";
+        return;
+      }
+      Base >>= 4;
+    }
+    // The emitter normalizes narrow object-relative arithmetic at the cast
+    // boundary. Subsequent logical arithmetic retains its full signed width.
+    if (Base >= 0 && Base < 0x10000) {
+      int64_t Offset = Base + Addend;
+      if (Offset <= 0 || Offset > 0xffff) {
+        Err(ctx) << getErrorLoc(ctx, loc)
+                 << "protected huge near address is outside its implicit arena";
+        return;
+      }
+      if (rel.sym->getSize() &&
+          (Offset < Base || uint64_t(Offset - Base) > rel.sym->getSize())) {
+        Err(ctx) << getErrorLoc(ctx, loc)
+                 << "protected huge near addend exceeds its object";
+        return;
+      }
+      const Symbol *DS = ctx.symtab->find("__ia16_data_base");
+      uint64_t Encoded = DS && DS->isDefined() ? DS->getVA(ctx) : 0;
+      if (!Encoded || (Encoded & 0xfffff) || Encoded > 0xfff00000) {
+        Err(ctx) << getErrorLoc(ctx, loc)
+                 << "protected huge near mapping requires a canonical "
+                    "__ia16_data_base";
+        return;
+      }
+      ObjectStart = static_cast<int64_t>(Encoded >> 4) + Base;
+      Base = static_cast<int64_t>(Encoded >> 4);
+      Addend = Offset;
+    } else if (rel.sym->getSize() &&
+               (Addend < 0 || uint64_t(Addend) > rel.sym->getSize())) {
+      Err(ctx) << getErrorLoc(ctx, loc)
+               << "protected huge addend exceeds its object";
+      return;
+    }
+    int64_t Logical = Base + Addend;
+    if (Logical <= 0 || Logical >= 0x10000000) {
+      reportRangeError(ctx, loc, rel, Twine(Logical), 1, 0x0fffffff);
+      return;
+    }
+    if ((rel.type == R_386_PFAR32 || rel.type == R_386_PDATASEL16) &&
+        rel.sym->getSize() &&
+        (rel.sym->getSize() > 0x7fff ||
+         (ObjectStart & 0xffff) + rel.sym->getSize() > 0xffff)) {
+      Err(ctx) << getErrorLoc(ctx, loc)
+               << "protected huge AS1 object must fit 32767 bytes and one "
+                  "canonical window including one-past";
+      return;
+    }
+    if (rel.type == R_386_PLOW8)
+      *loc = Logical & 0xff;
+    else if (rel.type == R_386_PLOW16)
+      write16le(loc, Logical & 0xffff);
+    else if (rel.type == R_386_PHUGE32)
+      write32le(loc, Logical);
+    else if (rel.type == R_386_PFAR32) {
+      write32le(loc, ((Logical & 0xffff0000) << 4) | (Logical & 0xffff));
+    } else if (rel.type == R_386_PDATASEL16)
+      write16le(loc, (Logical >> 12) & 0xfff0);
+    else
+      write16le(loc, Logical >> 16);
+    break;
+  }
   case R_386_8:
     // R_386_{PC,}{8,16} are not part of the i386 psABI, but they are
     // being used for some 16-bit programs such as boot loaders, so
@@ -356,10 +724,99 @@ void X86::relocate(uint8_t *loc, const Relocation &rel, uint64_t val) const {
     checkInt(ctx, loc, val, 8, rel);
     *loc = val;
     break;
+  case R_386_HUGE8:
+    // Low nibble of the normalized real-mode linear address.
+    *loc = val & 0xf;
+    break;
+  case R_386_CODEOFF16:
+  case R_386_CODESEG16: {
+    OutputSection *codeSection =
+        rel.sym ? rel.sym->getOutputSection() : nullptr;
+    if (!codeSection || !(codeSection->flags & SHF_EXECINSTR)) {
+      Err(ctx) << getErrorLoc(ctx, loc) << "relocation " << rel.type
+               << " requires a symbol in an executable output section";
+      return;
+    }
+    const uint64_t base = codeSection->addr & ~uint64_t(15);
+    if (rel.type == R_386_CODESEG16) {
+      if (rel.addend != 0) {
+        Err(ctx) << getErrorLoc(ctx, loc)
+                 << "relocation R_386_CODESEG16 requires a zero field addend";
+        return;
+      }
+      if (base > 0xfffff)
+        reportRangeError(ctx, loc, rel, Twine(base), 0, 0xfffff);
+      write16le(loc, base >> 4);
+    } else {
+      const int64_t offset =
+          static_cast<int64_t>(val) - static_cast<int64_t>(base);
+      if (offset < 0 || offset > 0xffff)
+        reportRangeError(ctx, loc, rel, Twine(offset), 0, 0xffff);
+      if (val > 0xfffff)
+        reportRangeError(ctx, loc, rel, Twine(val), 0, 0xfffff);
+      write16le(loc, offset);
+    }
+    break;
+  }
+  case R_386_FAR32: {
+    const uint64_t symbolValue = val - rel.addend;
+    const int64_t offset = (symbolValue & 15) + rel.addend;
+    const int64_t linear = static_cast<int64_t>(symbolValue) + rel.addend;
+    if (offset < 0 || offset > 0xffff)
+      reportRangeError(ctx, loc, rel, Twine(offset), 0, 0xffff);
+    if (linear < 0 || linear > 0xfffff)
+      reportRangeError(ctx, loc, rel, Twine(linear), 0, 0xfffff);
+    write32le(loc, ((symbolValue >> 4) << 16) | (offset & 0xffff));
+    break;
+  }
+  case R_386_HUGE32:
+    if (val > 0xfffff)
+      reportRangeError(ctx, loc, rel, Twine(val), 0, 0xfffff);
+    write32le(loc, ((val >> 4) << 16) | (val & 15));
+    break;
   case R_386_16:
     checkIntUInt(ctx, loc, val, 16, rel);
     write16le(loc, val);
     break;
+  case R_386_PCALL16:
+    return; // A placement constraint only; no instruction bytes are modified.
+  case R_386_PCODE16: {
+    OutputSection *target = rel.sym ? rel.sym->getOutputSection() : nullptr;
+    const uint64_t base = protectedNearCodeBase(ctx);
+    const int64_t effective = int64_t(uint32_t(val - rel.addend)) + rel.addend;
+    const bool owned = rel.sym && isIA16NearCodeTarget(*rel.sym, rel.addend);
+    val = uint32_t(val);
+    if (!owned || effective < 0 || effective > UINT32_MAX || (base & 0xffff) ||
+        !protectedExecutableOutput(target) || val < base ||
+        val - base > 0xffff || val < target->addr ||
+        val >= target->addr + target->size) {
+      Err(ctx) << getErrorLoc(ctx, loc)
+               << "protected IA-16 near-code target is outside its primary "
+                  "code bank";
+      return;
+    }
+    write16le(loc, val - base);
+    break;
+  }
+  case R_386_OFF16: {
+    const uint32_t symbolValue = static_cast<uint32_t>(val - rel.addend);
+    const int64_t descriptorOffset =
+        static_cast<int64_t>(symbolValue & 0xffff) + rel.addend;
+    if (descriptorOffset < 0 || descriptorOffset > 0xffff)
+      reportRangeError(ctx, loc, rel, Twine(descriptorOffset), 0, 0xffff);
+    write16le(loc, descriptorOffset);
+    break;
+  }
+  case R_386_SEL16: {
+    if (rel.addend != 0) {
+      Err(ctx) << getErrorLoc(ctx, loc)
+               << "relocation R_386_SEL16 requires a zero field addend";
+      return;
+    }
+    const uint32_t symbolValue = static_cast<uint32_t>(val);
+    write16le(loc, symbolValue >> 16);
+    break;
+  }
   case R_386_PC16:
     // R_386_PC16 is normally used with 16 bit code. In that situation
     // the PC is 16 bits, just like the addend. This means that it can
@@ -373,6 +830,28 @@ void X86::relocate(uint8_t *loc, const Relocation &rel, uint64_t val) const {
     // should have no false positives.
     checkInt(ctx, loc, val, 17, rel);
     write16le(loc, val);
+    break;
+  case R_386_SEG16: {
+    // Paragraph containing the real-mode linear address.
+    int64_t paragraph = static_cast<int64_t>(val) >> 4;
+    checkIntUInt(ctx, loc, paragraph, 16, rel);
+    write16le(loc, paragraph);
+    break;
+  }
+  case R_386_SUB16:
+    // The standalone REL expression is A-S. Paired expressions are handled
+    // cumulatively in relocateAlloc(), where the preceding relocated value is
+    // available.
+    val = rel.addend - static_cast<uint32_t>(val - rel.addend);
+    checkInt(ctx, loc, val, 16, rel);
+    write16le(loc, val);
+    break;
+  case R_386_SUB32:
+    // Recover the unsigned ELF32 symbol address from the sign-extended S+A
+    // before checking the standalone signed A-S expression.
+    val = rel.addend - static_cast<uint32_t>(val - rel.addend);
+    checkInt(ctx, loc, val, 32, rel);
+    write32le(loc, val);
     break;
   case R_386_32:
   case R_386_GOT32:
@@ -547,10 +1026,141 @@ void X86::relaxTlsLdToLe(uint8_t *loc, const Relocation &rel,
 
 void X86::relocateAlloc(InputSection &sec, uint8_t *buf) const {
   uint64_t secAddr = sec.getOutputSection()->addr + sec.outSecOff;
-  for (const Relocation &rel : sec.relocs()) {
+  ArrayRef<Relocation> relocs = sec.relocs();
+  for (size_t i = 0; i != relocs.size(); ++i) {
+    const Relocation &rel = relocs[i];
     uint8_t *loc = buf + rel.offset;
+    if ((rel.type == R_386_PCALL16 ||
+         (rel.type == R_386_PCODE16 && (sec.flags & SHF_EXECINSTR))) &&
+        (!protectedExecutableOutput(sec.getOutputSection()) ||
+         ((secAddr + rel.offset) & ~uint64_t(0xffff)) !=
+             protectedNearCodeBase(ctx))) {
+      Err(ctx) << sec.getLocation(rel.offset)
+               << ": protected IA-16 near-code reference is outside its "
+                  "primary code bank";
+      continue;
+    }
+    if (ctx.arg.ia16AutoCodeBanks &&
+        (rel.type == R_386_PC16 || rel.type == R_386_PC8)) {
+      OutputSection *bank = sec.getOutputSection();
+      const uint64_t target =
+          rel.sym->getVA(ctx, rel.addend + (rel.type == R_386_PC16 ? 2 : 1));
+      if (rel.sym->getOutputSection() != bank || target < bank->addr ||
+          target >= bank->addr + bank->size) {
+        Err(ctx) << sec.getLocation(rel.offset)
+                 << ": internal IA-16 placement error: near relocation crosses "
+                    "code banks";
+        continue;
+      }
+    }
     const uint64_t val =
         SignExtend64(sec.getRelocTargetVA(ctx, rel, secAddr + rel.offset), 32);
+
+    // IA-16 far-code references are emitted as a three-relocation expression:
+    // the target minus __ia16_code_base at the offset word, followed by the
+    // paragraph of __ia16_code_base at the segment word.  The fixed base was
+    // sufficient while all code lived in one output section, but medium and
+    // large programs place far functions in distinct code sections.  Resolve
+    // this established expression against the target's actual output section
+    // so the offset remains within that 64 KiB code segment.  Keep the input
+    // relocation spelling unchanged for ABI v0.3 object compatibility.
+    if (rel.type == R_386_16 && i + 2 < relocs.size() &&
+        relocs[i + 1].offset == rel.offset &&
+        relocs[i + 1].type == R_386_SUB16 &&
+        relocs[i + 1].sym->getName() == "__ia16_code_base" &&
+        relocs[i + 2].offset == rel.offset + 2 &&
+        relocs[i + 2].type == R_386_SEG16 &&
+        relocs[i + 2].sym->getName() == "__ia16_code_base") {
+      if (OutputSection *targetSection = rel.sym->getOutputSection()) {
+        uint64_t segmentBase = targetSection->addr & ~uint64_t(0xf);
+        if (ctx.arg.ia16AutoCodeBanks &&
+            (val < targetSection->addr ||
+             val >= targetSection->addr + targetSection->size)) {
+          Err(ctx) << sec.getLocation(rel.offset)
+                   << ": IA-16 far-code expression effective target is outside "
+                      "its code bank";
+          i += 2;
+          continue;
+        }
+        int64_t segmentOffset =
+            static_cast<int64_t>(val) - static_cast<int64_t>(segmentBase);
+        checkIntUInt(ctx, loc, segmentOffset, 16, rel);
+        write16le(loc, segmentOffset);
+        relocate(buf + relocs[i + 2].offset, relocs[i + 2],
+                 segmentBase + relocs[i + 2].addend);
+        i += 2;
+        continue;
+      }
+    }
+
+    if (ctx.arg.ia16AutoCodeBanks && rel.type == R_386_16 &&
+        i + 1 < relocs.size() && relocs[i + 1].offset == rel.offset &&
+        relocs[i + 1].type == R_386_SUB16 &&
+        relocs[i + 1].sym->getName() == "__ia16_code_base") {
+      OutputSection *bank = sec.getOutputSection();
+      if (rel.sym->getOutputSection() != bank || val < bank->addr ||
+          val >= bank->addr + bank->size) {
+        Err(ctx) << sec.getLocation(rel.offset)
+                 << ": IA-16 near-code expression effective target is outside "
+                    "its primary code bank";
+        ++i;
+        continue;
+      }
+    }
+
+    // SEGELF represents symbol differences using adjacent relocations at one
+    // offset. The second and later relocation use the result already written
+    // at the location, rather than the original implicit addend recorded for
+    // every ELF REL entry.
+    const bool continuesExpression =
+        i != 0 && relocs[i - 1].offset == rel.offset;
+    if ((rel.type == R_386_OFF16 || rel.type == R_386_SEL16) &&
+        continuesExpression) {
+      const int64_t cumulativeAddend = getImplicitAddend(loc, rel.type);
+      const uint32_t symbolValue = static_cast<uint32_t>(val - rel.addend);
+      Relocation cumulativeRel = rel;
+      cumulativeRel.addend = cumulativeAddend;
+      relocate(loc, cumulativeRel, symbolValue + cumulativeAddend);
+      continue;
+    }
+    if (rel.type == R_386_SEG16 && continuesExpression) {
+      const uint64_t symbolValue = val - rel.addend;
+      relocate(loc, rel, symbolValue + getImplicitAddend(loc, rel.type));
+      continue;
+    }
+    if (rel.type == R_386_SUB16 && continuesExpression) {
+      const uint64_t symbolValue = static_cast<uint32_t>(val - rel.addend);
+      const int64_t result = getImplicitAddend(loc, rel.type) - symbolValue;
+      // The conventional R_386_16/R_386_SUB16 pair may have an out-of-range
+      // intermediate value. Other chains must diagnose cumulative overflow.
+      if (relocs[i - 1].type != R_386_16)
+        checkInt(ctx, loc, result, 16, rel);
+      write16le(loc, result);
+      continue;
+    }
+    if (rel.type == R_386_SUB32 && continuesExpression) {
+      const int64_t cumulativeAddend = SignExtend64(read32le(loc), 32);
+      const int64_t symbolValue = static_cast<uint32_t>(val - rel.addend);
+      const int64_t result = cumulativeAddend - symbolValue;
+      checkInt(ctx, loc, result, 32, rel);
+      write32le(loc, result);
+      continue;
+    }
+    if (rel.type == R_386_HUGE8 && continuesExpression) {
+      const uint64_t symbolValue = val - rel.addend;
+      relocate(loc, rel, symbolValue + getImplicitAddend(loc, rel.type));
+      continue;
+    }
+
+    // A symbol difference can exceed 16 bits before its adjacent subtraction
+    // is applied even though the final result is representable.
+    if (rel.type == R_386_16 && i + 1 != relocs.size() &&
+        relocs[i + 1].offset == rel.offset &&
+        relocs[i + 1].type == R_386_SUB16) {
+      write16le(loc, val);
+      continue;
+    }
+
     switch (rel.type) {
     case R_386_TLS_GD:
     case R_386_TLS_GOTDESC:

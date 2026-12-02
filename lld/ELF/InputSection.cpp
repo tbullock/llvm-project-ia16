@@ -1093,6 +1093,14 @@ void InputSection::relocateNonAlloc(Ctx &ctx, uint8_t *buf,
     RelExpr expr = target.getRelExpr(type, sym, bufLoc);
     if (expr == R_NONE)
       continue;
+    // These REL pointer fields remain signed linear addends in partial
+    // output. Their paragraph bases are retained as ordinary local symbols
+    // by preserveIA16PointerBases, so neither section rebasing nor debug
+    // tombstones may replace the field before the final link.
+    if (ctx.arg.relocatable && emachine == EM_386 &&
+        (type == R_386_PCODE16 || type == R_386_FAR32 || type == R_386_HUGE32 ||
+         type == R_386_CODEOFF16 || type == R_386_CODESEG16))
+      continue;
     auto *ds = dyn_cast<Defined>(&sym);
 
     if (emachine == EM_RISCV && type == R_RISCV_SET_ULEB128) {
@@ -1169,8 +1177,21 @@ void InputSection::relocateNonAlloc(Ctx &ctx, uint8_t *buf,
     // sections.
     if (LLVM_LIKELY(expr == R_ABS) || expr == R_DTPREL || expr == R_GOTPLTREL ||
         expr == RE_RISCV_ADD || expr == RE_ARM_SBREL) {
-      target.relocateNoSym(bufLoc, type,
-                           SignExtend64<bits>(sym.getVA(ctx, addend)));
+      const uint64_t value = SignExtend64<bits>(sym.getVA(ctx, addend));
+      // R_386_SUB16 and R_386_SUB32 need the current implicit addend, which
+      // may be the value written by a preceding same-offset REL relocation.
+      // Protected IA-16 offset/selector relocations likewise need their
+      // original REL addend so the target can enforce descriptor overflow and
+      // the selector's required zero addend in non-allocated sections.
+      if (emachine == EM_386 &&
+          (type == R_386_SUB16 || type == R_386_SUB32 ||
+           type == R_386_PCODE16 || type == R_386_OFF16 ||
+           type == R_386_SEL16 || type == R_386_FAR32 || type == R_386_HUGE32 ||
+           type == R_386_CODEOFF16 || type == R_386_CODESEG16))
+        target.relocate(bufLoc, Relocation{expr, type, offset, addend, &sym},
+                        value);
+      else
+        target.relocateNoSym(bufLoc, type, value);
       continue;
     }
 

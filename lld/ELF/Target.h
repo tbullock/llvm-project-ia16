@@ -42,6 +42,11 @@ public:
   virtual void writeGotPlt(uint8_t *buf, const Symbol &s) const {}
   virtual void writeIgotPlt(uint8_t *buf, const Symbol &s) const {}
   virtual int64_t getImplicitAddend(const uint8_t *buf, RelType type) const;
+  // Give targets a chance to reject malformed fields before reading or writing.
+  virtual bool needsRelocationFieldValidation() const { return false; }
+  virtual bool validateRelocation(InputSectionBase &, RelType, uint64_t) const {
+    return true;
+  }
 
   // If lazy binding is supported, the first entry of the PLT has code
   // to call the dynamic linker to resolve PLT entries the first time

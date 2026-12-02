@@ -30,6 +30,7 @@
 #include "llvm/Support/Path.h"
 #include "llvm/Support/TimeProfiler.h"
 #include "llvm/Support/raw_ostream.h"
+#include "llvm/TargetParser/IA16TargetParser.h"
 #include <optional>
 #include <thread>
 
@@ -1144,6 +1145,194 @@ static void readGnuProperty(Ctx &ctx, const InputSection &sec,
 }
 
 template <class ELFT>
+static void readIA16AbiNote(Ctx &ctx, const InputSection &sec,
+                            ObjFile<ELFT> &f) {
+  using Elf_Nhdr = typename ELFT::Nhdr;
+  using Elf_Note = typename ELFT::Note;
+
+  ArrayRef<uint8_t> data = sec.content();
+  auto err = [&](const uint8_t *place) -> ELFSyncStream {
+    auto diag = Err(ctx);
+    diag << sec.file << ":(" << sec.name << "+0x"
+         << Twine::utohexstr(place - sec.content().data()) << "): ";
+    return diag;
+  };
+
+  while (!data.empty()) {
+    auto *nhdr = reinterpret_cast<const Elf_Nhdr *>(data.data());
+    if (data.size() < sizeof(Elf_Nhdr) ||
+        data.size() < nhdr->getSize(sec.addralign))
+      return void(err(data.data()) << "data is too short");
+
+    Elf_Note note(*nhdr);
+    if (nhdr->n_type == 1 && note.getName() == "IA16") {
+      ArrayRef<uint8_t> desc = note.getDesc(sec.addralign);
+      if (desc.empty() || desc.back() != 0)
+        return void(err(data.data()) << "descriptor is not NUL-terminated");
+
+      StringRef version(reinterpret_cast<const char *>(desc.data()),
+                        desc.size() - 1);
+      if (!version.starts_with("IA16-ABI:"))
+        return void(err(data.data()) << "invalid IA-16 ABI descriptor");
+      if (!f.ia16AbiVersion.empty() && f.ia16AbiVersion != version)
+        return void(err(data.data()) << "conflicting IA-16 ABI descriptors "
+                                     << f.ia16AbiVersion << " and " << version);
+      f.ia16AbiVersion = version;
+    }
+    if (nhdr->n_type == 4 && note.getName() == "IA16") {
+      ArrayRef<uint8_t> desc = note.getDesc(sec.addralign);
+      if (desc.empty() || desc.back() != 0)
+        return void(err(data.data())
+                    << "huge object descriptor is not NUL-terminated");
+      StringRef name(reinterpret_cast<const char *>(desc.data()),
+                     desc.size() - 1);
+      if (!name.consume_front("IA16-HUGE:") || name.empty() ||
+          name.contains('\0'))
+        return void(err(data.data()) << "invalid IA-16 huge object descriptor");
+      f.ia16HugeObjects.insert(name);
+    }
+
+    data = data.slice(nhdr->getSize(sec.addralign));
+  }
+}
+
+template <class ELFT>
+static void readIA16ModeNote(Ctx &ctx, const InputSection &sec,
+                             ObjFile<ELFT> &f) {
+  using Elf_Nhdr = typename ELFT::Nhdr;
+  using Elf_Note = typename ELFT::Note;
+
+  ArrayRef<uint8_t> data = sec.content();
+  auto err = [&](const uint8_t *place) -> ELFSyncStream {
+    auto diag = Err(ctx);
+    diag << sec.file << ":(" << sec.name << "+0x"
+         << Twine::utohexstr(place - sec.content().data()) << "): ";
+    return diag;
+  };
+
+  while (!data.empty()) {
+    auto *nhdr = reinterpret_cast<const Elf_Nhdr *>(data.data());
+    if (data.size() < sizeof(Elf_Nhdr) ||
+        data.size() < nhdr->getSize(sec.addralign))
+      return void(err(data.data()) << "data is too short");
+
+    Elf_Note note(*nhdr);
+    if (nhdr->n_type == 2 && note.getName() == "IA16") {
+      ArrayRef<uint8_t> desc = note.getDesc(sec.addralign);
+      if (desc.empty() || desc.back() != 0)
+        return void(err(data.data()) << "descriptor is not NUL-terminated");
+
+      StringRef mode(reinterpret_cast<const char *>(desc.data()),
+                     desc.size() - 1);
+      std::optional<bool> protectedMode;
+      if (mode == "IA16-MODE:real")
+        protectedMode = false;
+      else if (mode == "IA16-MODE:protected")
+        protectedMode = true;
+      else
+        return void(err(data.data()) << "invalid IA-16 mode descriptor");
+
+      if (f.ia16ProtectedMode && f.ia16ProtectedMode != protectedMode)
+        return void(err(data.data()) << "conflicting IA-16 mode descriptors");
+      f.ia16ProtectedMode = protectedMode;
+    }
+
+    data = data.slice(nhdr->getSize(sec.addralign));
+  }
+}
+
+bool elf::isIA16PMTestRuntimeIdentity(StringRef identity) {
+  if (!IA16::getPMTestSoftRuntimeModel(identity).empty())
+    return true;
+  // The existing small native FP-dispatch profiles remain distinct from the
+  // software-only bitcode runtime admission contract.
+  if (!identity.consume_front(
+          "IA16-RT:PMTEST1;provider=pmtest;machine=pcat286;fp="))
+    return false;
+  return identity == "auto;model=small" || identity == "required;model=small";
+}
+
+bool elf::isIA16RuntimeIdentity(StringRef identity) {
+  if (isIA16PMTestRuntimeIdentity(identity))
+    return true;
+  if (identity ==
+      "IA16-RT:PM1;provider=dpmi09;machine=pc386host;fp=soft;model=large")
+    return true;
+  if (!identity.consume_front("IA16-RT:1;provider=dos33;machine=pc;fp="))
+    return false;
+  if (!(identity.consume_front("soft;model=") ||
+        identity.consume_front("auto;model=") ||
+        identity.consume_front("required;model=")))
+    return false;
+  return identity == "tiny" || identity == "small" || identity == "medium" ||
+         identity == "compact" || identity == "large" || identity == "huge";
+}
+
+template <class ELFT>
+static void readIA16RuntimeNote(Ctx &ctx, const typename ELFT::Shdr &section,
+                                ObjFile<ELFT> &f) {
+  using Elf_Nhdr = typename ELFT::Nhdr;
+  auto error = [&](StringRef message) {
+    Err(ctx) << &f << ":(.note.ia16.runtime): " << message;
+  };
+  // Validate original ELF flags before InputSection normalizes SHF_GROUP and
+  // SHF_INFO_LINK; those flags must not bypass the rt1 flags=0 contract.
+  if (section.sh_type != SHT_NOTE || section.sh_flags != 0 ||
+      section.sh_addralign != 4) {
+    error("invalid IA-16 runtime note section type, flags or alignment");
+    return;
+  }
+  ArrayRef<uint8_t> data = CHECK2(f.getObj().getSectionContents(section), &f);
+  if (data.empty()) {
+    error("empty IA-16 runtime note section");
+    return;
+  }
+  while (!data.empty()) {
+    if (data.size() < sizeof(Elf_Nhdr)) {
+      error("IA-16 runtime note is too short");
+      return;
+    }
+    auto *header = reinterpret_cast<const Elf_Nhdr *>(data.data());
+    uint64_t nameSize = header->n_namesz, descSize = header->n_descsz;
+    uint64_t paddedName = (nameSize + 3) & ~uint64_t(3);
+    uint64_t paddedDesc = (descSize + 3) & ~uint64_t(3);
+    uint64_t total = sizeof(Elf_Nhdr) + paddedName + paddedDesc;
+    if (total > data.size() || nameSize != 5 || descSize == 0 ||
+        header->n_type != 3) {
+      error("invalid IA-16 runtime note length or type");
+      return;
+    }
+    auto name = data.slice(sizeof(Elf_Nhdr), nameSize);
+    auto desc = data.slice(sizeof(Elf_Nhdr) + paddedName, descSize);
+    auto nonzero = [](uint8_t value) { return value != 0; };
+    if (StringRef(reinterpret_cast<const char *>(name.data()), name.size()) !=
+            StringRef("IA16\0", 5) ||
+        llvm::any_of(
+            data.slice(sizeof(Elf_Nhdr) + nameSize, paddedName - nameSize),
+            nonzero) ||
+        llvm::any_of(data.slice(sizeof(Elf_Nhdr) + paddedName + descSize,
+                                paddedDesc - descSize),
+                     nonzero) ||
+        desc.back() != 0) {
+      error("invalid IA-16 runtime note owner, padding or terminator");
+      return;
+    }
+    StringRef identity(reinterpret_cast<const char *>(desc.data()),
+                       desc.size() - 1);
+    if (!isIA16RuntimeIdentity(identity)) {
+      error("unknown IA-16 runtime descriptor");
+      return;
+    }
+    if (!f.ia16RuntimeIdentity.empty() && f.ia16RuntimeIdentity != identity) {
+      error("conflicting IA-16 runtime descriptors");
+      return;
+    }
+    f.ia16RuntimeIdentity = identity;
+    data = data.drop_front(total);
+  }
+}
+
+template <class ELFT>
 InputSectionBase *ObjFile<ELFT>::getRelocTarget(uint32_t idx, uint32_t info) {
   if (info < this->sections.size()) {
     InputSectionBase *target = this->sections[info];
@@ -1170,6 +1359,13 @@ InputSectionBase *ObjFile<ELFT>::createInputSection(uint32_t idx,
                                                     const Elf_Shdr &sec,
                                                     StringRef name) {
   if (name.starts_with(".n")) {
+    if (name == ".note.ia16.abi" && ctx.arg.emachine == EM_386)
+      readIA16AbiNote<ELFT>(ctx, InputSection(*this, sec, name), *this);
+    if (name == ".note.ia16.mode" && ctx.arg.emachine == EM_386)
+      readIA16ModeNote<ELFT>(ctx, InputSection(*this, sec, name), *this);
+    if (name == ".note.ia16.runtime" && ctx.arg.emachine == EM_386)
+      readIA16RuntimeNote<ELFT>(ctx, sec, *this);
+
     // The GNU linker uses .note.GNU-stack section as a marker indicating
     // that the code in the object file does not expect that the stack is
     // executable (in terms of NX bit). If all input files have the marker,
@@ -1848,6 +2044,8 @@ static uint16_t getBitcodeMachineKind(Ctx &ctx, StringRef path,
     return EM_SPARCV9;
   case Triple::systemz:
     return EM_S390;
+  case Triple::ia16:
+    return EM_386;
   case Triple::x86:
     return t.isOSIAMCU() ? EM_IAMCU : EM_386;
   case Triple::x86_64:

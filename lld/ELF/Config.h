@@ -277,6 +277,8 @@ struct Config {
   llvm::StringRef printSymbolOrder;
   llvm::StringRef soName;
   llvm::StringRef sysroot;
+  llvm::StringRef ia16Runtime;
+  bool ia16AutoCodeBanks = false;
   llvm::StringRef thinLTOCacheDir;
   llvm::StringRef thinLTOIndexOnlyArg;
   llvm::StringRef whyExtract;
@@ -728,6 +730,9 @@ struct Ctx : CommonLinkerContext {
   SmallVector<BinaryFile *, 0> binaryFiles;
   SmallVector<BitcodeFile *, 0> bitcodeFiles;
   SmallVector<BitcodeFile *, 0> lazyBitcodeFiles;
+  // The explicit IA-16 output mode after all object mode notes agree.
+  std::optional<bool> ia16OutputProtectedMode;
+  bool ia16LinearHuge = false;
   SmallVector<InputSectionBase *, 0> inputSections;
   SmallVector<EhInputSection *, 0> ehInputSections;
 

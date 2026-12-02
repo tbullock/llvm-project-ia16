@@ -301,6 +301,9 @@ def ignore_data_address_equality: FF<"ignore-data-address-equality">,
   HelpText<"lld can break the address equality of data">;
 
 defm image_base: EEq<"image-base", "Set the base address">;
+defm ia16_runtime: EEq<"ia16-runtime", "Require the canonical IA-16 runtime identity on every linked object">;
+def ia16_auto_code_banks: F<"ia16-auto-code-banks">,
+  HelpText<"Automatically bank function sections with a marked IA-16 real-mode far-code script">;
 
 defm init: Eq<"init", "Specify an initializer function">,
   MetaVarName<"<symbol>">;

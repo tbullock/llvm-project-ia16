@@ -1,0 +1,49 @@
+# REQUIRES: x86
+# RUN: yaml2obj %s -o %t.o
+# RUN: not ld.lld -m elf_i386 -e 0 %t.o -o /dev/null 2>&1 | FileCheck %s
+# RUN: not ld.lld -m elf_i386 -e 0 --gc-sections %t.o -o /dev/null 2>&1 | FileCheck %s
+# RUN: not ld.lld -m elf_i386 -r %t.o -o /dev/null 2>&1 | FileCheck %s
+# CHECK: protected huge relocations require ELF REL fields
+--- !ELF
+FileHeader:
+  Class: ELFCLASS32
+  Data: ELFDATA2LSB
+  Type: ET_REL
+  Machine: EM_386
+Sections:
+  - Name: .note.ia16.abi
+    Type: SHT_NOTE
+    AddressAlign: 4
+    Content: "050000000d000000010000004941313600000000494131362d4142493a302e3600000000"
+  - Name: .note.ia16.mode
+    Type: SHT_NOTE
+    AddressAlign: 4
+    Content: "0500000014000000020000004941313600000000494131362d4d4f44453a70726f74656374656400"
+  - Name: .ia16.phuge
+    Type: SHT_PROGBITS
+    Flags: [ SHF_ALLOC, SHF_GNU_RETAIN ]
+    Content: '00000000'
+  - Name: .rel.ia16.phuge
+    Type: SHT_REL
+    Info: .ia16.phuge
+    Relocations:
+      - Offset: 0
+        Type: 60
+  - Name: .data
+    Type: SHT_PROGBITS
+    Flags: [ SHF_ALLOC, SHF_WRITE ]
+    Content: '00000000'
+  - Name: .rela.data
+    Type: SHT_RELA
+    Info: .data
+    Relocations:
+      - Offset: 0
+        Type: 56
+        Symbol: data
+        Addend: 0
+Symbols:
+  - Name: data
+    Section: .data
+    Type: STT_OBJECT
+    Binding: STB_GLOBAL
+    Size: 4

@@ -189,6 +189,9 @@ public:
   bool excludesFile(const InputFile &file) const;
 
   StringMatcher sectionPat;
+  // Only the unsorted broad patterns in the IA-16 shipped scripts form a
+  // movable code pool. Exact section/file selectors remain authoritative.
+  bool ia16CodePoolPattern = false;
   SortSectionPolicy sortOuter;
   SortSectionPolicy sortInner;
 };
@@ -228,6 +231,7 @@ public:
   }
 
   bool matchesFile(const InputFile &file) const;
+  bool matchesAllFiles() const { return filePat.isTrivialMatchAll(); }
 
   // Input sections that matches at least one of SectionPatterns
   // will be associated with this InputSectionDescription.

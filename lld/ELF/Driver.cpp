@@ -24,6 +24,7 @@
 
 #include "Driver.h"
 #include "Config.h"
+#include "IA16CodeBanks.h"
 #include "ICF.h"
 #include "InputFiles.h"
 #include "InputSection.h"
@@ -56,6 +57,7 @@
 #include "llvm/Remarks/HotnessThresholdParser.h"
 #include "llvm/Support/CommandLine.h"
 #include "llvm/Support/Compression.h"
+#include "llvm/Support/Endian.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/GlobPattern.h"
 #include "llvm/Support/LEB128.h"
@@ -80,6 +82,34 @@ using namespace lld::elf;
 
 static void setConfigs(Ctx &ctx, opt::InputArgList &args);
 static void readConfigs(Ctx &ctx, opt::InputArgList &args);
+
+template <class RelTy>
+static bool validateRelocationFields(Ctx &ctx, InputSectionBase &sec,
+                                     Relocs<RelTy> rels) {
+  bool valid = true;
+  for (const RelTy &rel : rels)
+    valid &= ctx.target->validateRelocation(
+        sec, rel.getType(ctx.arg.isMips64EL), rel.r_offset);
+  return valid;
+}
+
+template <class ELFT> static bool validateRelocationFields(Ctx &ctx) {
+  bool valid = true;
+  for (ELFFileBase *file : ctx.objectFiles) {
+    for (InputSectionBase *sec : file->getSections()) {
+      if (!sec || sec == &InputSection::discarded || sec->relSecIdx == 0)
+        continue;
+      const RelsOrRelas<ELFT> rels = sec->relsOrRelas<ELFT>();
+      if (rels.areRelocsCrel())
+        valid &= validateRelocationFields(ctx, *sec, rels.crels);
+      else if (rels.areRelocsRel())
+        valid &= validateRelocationFields(ctx, *sec, rels.rels);
+      else
+        valid &= validateRelocationFields(ctx, *sec, rels.relas);
+    }
+  }
+  return valid;
+}
 
 ELFSyncStream elf::Log(Ctx &ctx) { return {ctx, DiagLevel::Log}; }
 ELFSyncStream elf::Msg(Ctx &ctx) { return {ctx, DiagLevel::Msg}; }
@@ -1602,6 +1632,19 @@ static void readConfigs(Ctx &ctx, opt::InputArgList &args) {
       getZFlag(args, "sectionheader", "nosectionheader", true);
   ctx.arg.strip = getStrip(ctx, args); // needs zSectionHeader
   ctx.arg.sysroot = args.getLastArgValue(OPT_sysroot);
+  ctx.arg.ia16Runtime = args.getLastArgValue(OPT_ia16_runtime);
+  ctx.arg.ia16AutoCodeBanks = args.hasArg(OPT_ia16_auto_code_banks);
+  if (ctx.arg.ia16AutoCodeBanks) {
+    if ((args.hasArg(OPT_call_graph_profile_sort) &&
+         ctx.arg.callGraphProfileSort != CGProfileSortKind::None) ||
+        args.hasArg(OPT_call_graph_ordering_file))
+      Err(ctx) << "--ia16-auto-code-banks does not support call-graph ordering";
+    // Bank capacity and stable membership depend on the pass's member order.
+    ctx.arg.callGraphProfileSort = CGProfileSortKind::None;
+  }
+  if (args.hasArg(OPT_ia16_runtime) &&
+      !isIA16RuntimeIdentity(ctx.arg.ia16Runtime))
+    Err(ctx) << "invalid expected IA-16 runtime identity";
   ctx.arg.target1Rel = args.hasFlag(OPT_target1_rel, OPT_target1_abs, false);
   ctx.arg.target2 = getTarget2(ctx, args);
   ctx.arg.thinLTOCacheDir = args.getLastArgValue(OPT_thinlto_cache_dir);
@@ -2673,7 +2716,12 @@ static void replaceCommonSymbols(Ctx &ctx) {
       if (!s)
         continue;
 
-      auto *bss = make<BssSection>(ctx, "COMMON", s->size, s->alignment);
+      bool huge = ctx.arg.emachine == EM_386 &&
+                  llvm::any_of(ctx.objectFiles, [&](const ELFFileBase *input) {
+                    return input->ia16HugeObjects.contains(s->getName());
+                  });
+      auto *bss = make<BssSection>(ctx, huge ? ".hugebss" : "COMMON", s->size,
+                                   s->alignment);
       bss->file = s->file;
       ctx.inputSections.push_back(bss);
       Defined(s->file, StringRef(), s->binding, s->stOther, s->type,
@@ -2789,6 +2837,47 @@ void elf::markBuffersAsDontNeed(Ctx &ctx, bool skipLinkedOutput) {
 template <class ELFT>
 void LinkerDriver::compileBitcodeFiles(bool skipLinkedOutput) {
   llvm::TimeTraceScope timeScope("LTO");
+
+  if (!ctx.bitcodeFiles.empty() && isIA16RuntimeIdentity(ctx.arg.ia16Runtime) &&
+      !isIA16PMTestRuntimeIdentity(ctx.arg.ia16Runtime) &&
+      (ctx.arg.ia16Runtime.contains(";fp=auto;") ||
+       ctx.arg.ia16Runtime.contains(";fp=required;"))) {
+    Err(ctx)
+        << "IA-16 automatic/required FP runtime requires native object input";
+    return;
+  }
+
+  // InputFile validated each original module before merging or a target
+  // override. Apply caller policy only to selected bitcode files, including
+  // every original module in a selected container. Lazy archive members impose
+  // no expected-runtime obligation. Do this before LTO emit/index-only exits.
+  const bool pmtestExpected = isIA16PMTestRuntimeIdentity(ctx.arg.ia16Runtime);
+  for (BitcodeFile *file : ctx.bitcodeFiles) {
+    ArrayRef<std::string> identities = file->obj->getIA16RuntimeIdentities();
+    auto missingIdentity = [&] {
+      Err(ctx) << file
+               << ": missing validated original-module IA-16 PMTEST runtime "
+                  "identity";
+    };
+    if (pmtestExpected && identities.empty())
+      missingIdentity();
+    for (const std::string &originalIdentity : identities) {
+      StringRef identity = originalIdentity;
+      if (pmtestExpected) {
+        if (identity.empty())
+          missingIdentity();
+        else if (identity != ctx.arg.ia16Runtime)
+          Err(ctx) << file << ": IA-16 runtime " << identity
+                   << " is incompatible with expected " << ctx.arg.ia16Runtime;
+      } else if (isIA16PMTestRuntimeIdentity(identity)) {
+        Err(ctx) << file
+                 << ": IA-16 PMTEST runtime requires explicit matching "
+                    "--ia16-runtime";
+      }
+    }
+  }
+  if (errCount(ctx))
+    return;
 
   // Collect the bitcode library functions that are not safe to call because
   // they were not yet brought in the link. (Such symbols are lazy.)
@@ -3223,6 +3312,259 @@ static void readSecurityNotes(Ctx &ctx) {
           << "dependencies have the GCS marking.";
 }
 
+static void checkIA16AbiVersions(Ctx &ctx) {
+  const ELFFileBase *reference = nullptr;
+  for (const ELFFileBase *file : ctx.objectFiles) {
+    if (file->ia16AbiVersion.empty())
+      continue;
+    if (!reference) {
+      reference = file;
+      continue;
+    }
+    if (file->ia16AbiVersion != reference->ia16AbiVersion)
+      Err(ctx) << file << ": IA-16 ABI " << file->ia16AbiVersion
+               << " is incompatible with " << reference << " ("
+               << reference->ia16AbiVersion << ")";
+  }
+}
+
+static void checkIA16Modes(Ctx &ctx) {
+  const ELFFileBase *reference = nullptr;
+  ctx.ia16OutputProtectedMode.reset();
+  for (const ELFFileBase *file : ctx.objectFiles) {
+    if (!file->ia16ProtectedMode)
+      continue;
+    if (!reference) {
+      reference = file;
+      ctx.ia16OutputProtectedMode = file->ia16ProtectedMode;
+      continue;
+    }
+    if (file->ia16ProtectedMode != reference->ia16ProtectedMode)
+      Err(ctx) << file << ": IA-16 "
+               << (*file->ia16ProtectedMode ? "protected" : "real")
+               << " mode is incompatible with " << reference << " ("
+               << (*reference->ia16ProtectedMode ? "protected" : "real")
+               << " mode)";
+  }
+}
+
+static void checkIA16Runtimes(Ctx &ctx) {
+  StringRef expected = ctx.arg.ia16Runtime;
+  if (!expected.empty() &&
+      (ctx.arg.ekind != ELF32LEKind || ctx.arg.emachine != EM_386 ||
+       !isIA16RuntimeIdentity(expected))) {
+    Err(ctx) << "invalid expected IA-16 runtime identity or ELF target";
+    return;
+  }
+  const ELFFileBase *reference = nullptr;
+  for (const ELFFileBase *file : ctx.objectFiles) {
+    StringRef identity = file->ia16RuntimeIdentity;
+    if (!expected.empty() && identity.empty())
+      Err(ctx) << file << ": missing IA-16 runtime identity";
+    if (!expected.empty() && !identity.empty() && identity != expected)
+      Err(ctx) << file << ": IA-16 runtime " << identity
+               << " is incompatible with expected " << expected;
+    StringRef effective = identity.empty() ? expected : identity;
+    bool pmtestProvider = isIA16PMTestRuntimeIdentity(effective);
+    bool dispatchPolicy = isIA16RuntimeIdentity(effective) &&
+                          (effective.contains(";fp=auto;") ||
+                           effective.contains(";fp=required;"));
+    if (dispatchPolicy && !pmtestProvider) {
+      if (expected != effective)
+        Err(ctx) << file
+                 << ": IA-16 automatic/required FP runtime requires explicit "
+                    "matching --ia16-runtime";
+      if (file->ia16ProtectedMode != false)
+        Err(ctx) << file
+                 << ": IA-16 DOS FP runtime requires explicit real mode";
+      if (file->ia16AbiVersion != "IA16-ABI:0.5")
+        Err(ctx) << file << ": IA-16 DOS FP runtime requires compiler ABI 0.5";
+    }
+    bool protectedProvider =
+        effective ==
+        "IA16-RT:PM1;provider=dpmi09;machine=pc386host;fp=soft;model=large";
+    if (pmtestProvider) {
+      if (expected != effective)
+        Err(ctx) << file
+                 << ": IA-16 PMTEST runtime requires explicit matching "
+                    "--ia16-runtime";
+      if (file->ia16ProtectedMode != true)
+        Err(ctx) << file << ": IA-16 PMTEST runtime requires protected mode";
+      bool huge = effective.ends_with(";model=huge");
+      StringRef requiredABI = huge ? "IA16-ABI:0.6" : "IA16-ABI:0.5";
+      if (file->ia16AbiVersion != requiredABI)
+        Err(ctx) << file << ": IA-16 PMTEST runtime requires compiler ABI "
+                 << (huge ? "0.6" : "0.5");
+    } else if (protectedProvider) {
+      if (!file->ia16ProtectedMode.value_or(false))
+        Err(ctx) << file << ": IA-16 DPMI runtime requires protected mode";
+    } else if ((!expected.empty() || !identity.empty()) &&
+               file->ia16ProtectedMode.value_or(false)) {
+      Err(ctx) << file << ": IA-16 DOS runtime requires real mode";
+    }
+    if (identity.empty())
+      continue;
+    if (reference && identity != reference->ia16RuntimeIdentity)
+      Err(ctx) << file << ": IA-16 runtime " << identity
+               << " is incompatible with " << reference << " ("
+               << reference->ia16RuntimeIdentity << ")";
+    if (!reference)
+      reference = file;
+  }
+}
+
+// A retained, unknown-to-old-consumers relocation makes ABI0.6 fail closed
+// even when the linked program happens to use no mapped data addresses.
+template <class ELFT> static void checkIA16ProtectedHuge(Ctx &ctx) {
+  ctx.ia16LinearHuge = llvm::any_of(ctx.objectFiles, [](const ELFFileBase *F) {
+    return F->ia16AbiVersion == "IA16-ABI:0.6";
+  });
+  if (ctx.arg.emachine != EM_386 || ctx.arg.ekind != ELF32LEKind) {
+    if (ctx.ia16LinearHuge)
+      Err(ctx) << "IA-16 protected huge requires ELF32 little-endian EM_386";
+    return;
+  }
+  for (ELFFileBase *F : ctx.objectFiles) {
+    if (ctx.ia16LinearHuge &&
+        (F->ia16AbiVersion != "IA16-ABI:0.6" || F->ia16ProtectedMode != true))
+      Err(ctx) << F
+               << ": protected huge output requires ABI 0.6 and explicit "
+                  "protected mode on every input";
+    bool HasFeature = false;
+    for (InputSectionBase *Sec : F->getSections()) {
+      if (!Sec || Sec == &InputSection::discarded)
+        continue;
+      if (ctx.ia16LinearHuge && (Sec->flags & SHF_ALLOC) &&
+          !(Sec->flags & SHF_EXECINSTR) && Sec->addralign > 16)
+        Err(ctx) << F << ": protected huge data alignment exceeds 16 bytes";
+      auto Check = [&](auto Rels, bool IsREL) {
+        for (const auto &R : Rels) {
+          RelType Type = R.getType(false);
+          if (Type == R_386_PCODE16 || Type == R_386_PCALL16) {
+            if (!IsREL)
+              Err(ctx) << F
+                       << ": protected near-code relocations require ELF REL";
+            if (Type == R_386_PCALL16 && R.getSymbol(false) != 0)
+              Err(ctx)
+                  << F
+                  << ": protected near-call marker requires symbol index zero";
+            if (Type == R_386_PCODE16 && IsREL && Sec->type != SHT_NOBITS &&
+                R.r_offset <= Sec->content().size() &&
+                Sec->content().size() - R.r_offset >= 2) {
+              Symbol &target =
+                  cast<ObjFile<ELFT>>(F)->getSymbol(R.getSymbol(false));
+              if (target.isDefined() &&
+                  !isIA16NearCodeTarget(
+                      target,
+                      endian::read16le(Sec->content().data() + R.r_offset)))
+                Err(ctx) << Sec->getLocation(R.r_offset)
+                         << ": protected IA-16 near-code target is outside its "
+                            "allocated executable input section";
+            }
+            continue;
+          }
+          if (Type < R_386_PHUGE32 || Type > R_386_PLOW16)
+            continue;
+          if (!IsREL)
+            Err(ctx) << F
+                     << ": protected huge relocations require ELF REL fields";
+          if (!ctx.ia16LinearHuge || F->ia16AbiVersion != "IA16-ABI:0.6")
+            Err(ctx) << F << ": protected huge relocation requires ABI 0.6";
+          if (Type != R_386_PHUGE_ABI)
+            continue;
+          HasFeature = true;
+          // The field validator separately checks its width and zero addend.
+          if (Sec->name != ".ia16.phuge" || Sec->type != SHT_PROGBITS ||
+              !(Sec->flags & SHF_ALLOC) || !(Sec->flags & SHF_GNU_RETAIN) ||
+              (Sec->flags & SHF_EXECINSTR) || R.getSymbol(false) != 0)
+            Err(ctx) << F << ": invalid protected huge feature marker";
+        }
+      };
+      const auto Rels = Sec->template relsOrRelas<ELFT>();
+      Check(Rels.rels, true);
+      Check(Rels.relas, false);
+      Check(Rels.crels, false);
+    }
+    if (ctx.ia16LinearHuge && !HasFeature)
+      Err(ctx) << F << ": missing retained protected huge feature relocation";
+    if (!F->ia16AbiVersion.empty() &&
+        !llvm::is_contained({"IA16-ABI:0.1", "IA16-ABI:0.2", "IA16-ABI:0.3",
+                             "IA16-ABI:0.4", "IA16-ABI:0.5", "IA16-ABI:0.6"},
+                            F->ia16AbiVersion))
+      Err(ctx) << F << ": unknown IA-16 ABI identity " << F->ia16AbiVersion;
+  }
+}
+
+template <class ELFT> static void preserveIA16PointerBases(Ctx &ctx) {
+  if (!ctx.arg.relocatable || ctx.arg.emachine != EM_386)
+    return;
+  for (ELFFileBase *file : ctx.objectFiles) {
+    auto preserve = [&](auto rels) {
+      for (const auto &rel : rels) {
+        RelType type = rel.getType(false);
+        if (type != R_386_FAR32 && type != R_386_HUGE32 &&
+            type != R_386_CODEOFF16 && type != R_386_CODESEG16 &&
+            type != R_386_PHUGE32 && type != R_386_PFAR32 &&
+            type != R_386_PDATASEL16 && type != R_386_PLINEARHI16 &&
+            type != R_386_PLOW8 && type != R_386_PLOW16 &&
+            type != R_386_PCODE16)
+          continue;
+        Symbol &sym =
+            cast<ObjFile<ELFT>>(file)->getSymbol(rel.getSymbol(false));
+        if (sym.isSection()) {
+          // FAR32 needs the input paragraph base as well as S+A. Merging
+          // section symbols into an output-section symbol would lose that
+          // base, and applying the final encoding would corrupt the REL
+          // addend. An ordinary local symbol retains the input-section VA
+          // through repeated partial links, with the raw addend unchanged.
+          sym.type = STT_NOTYPE;
+          sym.setFlags(USED);
+        }
+      }
+    };
+    for (InputSectionBase *sec : file->getSections()) {
+      if (!sec || sec == &InputSection::discarded)
+        continue;
+      const auto rels = sec->template relsOrRelas<ELFT>();
+      preserve(rels.rels);
+      preserve(rels.relas);
+      preserve(rels.crels);
+    }
+  }
+}
+
+template <class ELFT> static void checkIA16ObjectSizes(Ctx &ctx) {
+  if (llvm::none_of(ctx.objectFiles, [](const ELFFileBase *file) {
+        return !file->ia16AbiVersion.empty();
+      }))
+    return;
+
+  for (const ELFFileBase *file : ctx.objectFiles) {
+    for (const typename ELFT::Sym &sym : file->template getELFSyms<ELFT>()) {
+      if ((sym.getType() != STT_OBJECT && !sym.isCommon()) ||
+          sym.st_size <= (ctx.ia16LinearHuge ? 0x7fff : 0xffff))
+        continue;
+      StringRef name = check(sym.getName(file->getStringTable()));
+      if (file->ia16HugeObjects.contains(name)) {
+        if (file->ia16ProtectedMode.value_or(false) && !ctx.ia16LinearHuge)
+          Err(ctx) << file << ": huge object '" << name
+                   << "' is invalid in IA-16 protected mode";
+        else if (sym.st_size > (ctx.ia16LinearHuge ? 0x10000000 : 0x100000))
+          Err(ctx) << file << ": IA-16 huge object '" << name
+                   << (ctx.ia16LinearHuge
+                           ? "' exceeds the 28-bit logical address space"
+                           : "' exceeds the 20-bit real-mode address space");
+        continue;
+      }
+      Err(ctx) << file << ": IA-16 object '" << name << "' is " << sym.st_size
+               << (ctx.ia16LinearHuge
+                       ? " bytes; protected huge narrow objects may not exceed "
+                         "32767 bytes"
+                       : " bytes; non-huge objects may not exceed 65535 bytes");
+    }
+  }
+}
+
 // Objects that support Dynamic Debugging contain an ELF Dynamic Debugging
 // section that embeds an unoptimized ELF file with debug information. We
 // extract these embedded ELF files to make a consolidated unoptimized
@@ -3440,6 +3782,21 @@ template <class ELFT> void LinkerDriver::link(opt::InputArgList &args) {
   //
   // With this the symbol table should be complete. After this, no new names
   // except a few linker-synthesized ones will be added to the symbol table.
+  // Check selected PMTEST native inputs before LTO's emit/index-only exits as
+  // well. A runtime note does not implicitly select this opt-in environment.
+  if ((!ctx.arg.ia16Runtime.empty() &&
+       (ctx.arg.ia16Runtime.contains(";fp=auto;") ||
+        ctx.arg.ia16Runtime.contains(";fp=required;"))) ||
+      isIA16PMTestRuntimeIdentity(ctx.arg.ia16Runtime) ||
+      llvm::any_of(ctx.objectFiles, [](const ELFFileBase *file) {
+        return file->ia16RuntimeIdentity.contains(";fp=auto;") ||
+               file->ia16RuntimeIdentity.contains(";fp=required;") ||
+               isIA16PMTestRuntimeIdentity(file->ia16RuntimeIdentity);
+      })) {
+    checkIA16Runtimes(ctx);
+    if (errCount(ctx))
+      return;
+  }
   const size_t numObjsBeforeLTO = ctx.objectFiles.size();
   const size_t numInputFilesBeforeLTO = ctx.driver.files.size();
   compileBitcodeFiles<ELFT>(skipLinkedOutput);
@@ -3480,6 +3837,15 @@ template <class ELFT> void LinkerDriver::link(opt::InputArgList &args) {
       if (!oldFilenames.contains(newFile->getName()))
         Err(ctx) << "input file '" << newFile->getName() << "' added after LTO";
   }
+
+  checkIA16AbiVersions(ctx);
+  checkIA16Modes(ctx);
+  checkIA16ProtectedHuge<ELFT>(ctx);
+  checkIA16Runtimes(ctx);
+  checkIA16ObjectSizes<ELFT>(ctx);
+  preserveIA16PointerBases<ELFT>(ctx);
+  if (errCount(ctx))
+    return;
 
   // Handle --exclude-libs again because lto.tmp may reference additional
   // libcalls symbols defined in an excluded archive. This may override
@@ -3548,6 +3914,13 @@ template <class ELFT> void LinkerDriver::link(opt::InputArgList &args) {
   // values such as a default image base address.
   setTarget(ctx);
 
+  // Reject malformed target fields before garbage collection, .eh_frame
+  // processing, relocation scanning, or relocatable-output copying can access
+  // their implicit addends or output locations.
+  if (ctx.target->needsRelocationFieldValidation() &&
+      !validateRelocationFields<ELFT>(ctx))
+    return;
+
   ctx.arg.eflags = ctx.target->calcEFlags();
   // maxPageSize (sometimes called abi page size) is the maximum page size that
   // the output can be run on. For example if the OS can use 4k or 64k page
@@ -3614,6 +3987,14 @@ template <class ELFT> void LinkerDriver::link(opt::InputArgList &args) {
     // "orphans", and they are assigned to output sections by the default rule.
     // Process that.
     ctx.script->addOrphanSections();
+
+    // Banking consumes the final post-GC, script-matched input set. It must
+    // precede finalization, which migrates sectionBases to sections.
+    if (ctx.arg.ia16AutoCodeBanks) {
+      createIA16CodeBanks(ctx);
+      if (errCount(ctx))
+        return;
+    }
   }
 
   {

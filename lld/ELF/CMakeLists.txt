@@ -44,6 +44,7 @@ add_lld_library(lldELF
   DriverUtils.cpp
   EhFrame.cpp
   ICF.cpp
+  IA16CodeBanks.cpp
   InputFiles.cpp
   InputSection.cpp
   LTO.cpp
@@ -88,3 +89,8 @@ add_lld_library(lldELF
   ELFOptionsTableGen
   intrinsics_gen
   )
+
+# IA-16 ELF layout contracts are consumed by the DOS driver at link time.
+install(FILES IA16/ia16-tiny.ld IA16/ia16-small.ld
+  DESTINATION "${CMAKE_INSTALL_LIBDIR}/ldscripts"
+  COMPONENT lld)

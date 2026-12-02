@@ -1,0 +1,42 @@
+# RUN: yaml2obj %s -o %t.o
+# RUN: ld.lld -m elf_i386 --entry=entry %t.o -o %t.elf
+# RUN: llvm-readelf -h -n -x .data %t.elf | FileCheck %s
+# CHECK: Machine:{{.*}}Intel 80386
+# CHECK: 3412
+# CHECK: IA16
+# CHECK: 49 41 31 36 2d 41 42 49 3a 30 2e 35 00
+--- !ELF
+FileHeader:
+  Class: ELFCLASS32
+  Data: ELFDATA2LSB
+  Type: ET_REL
+  Machine: EM_386
+Sections:
+  - Name: .text
+    Type: SHT_PROGBITS
+    Flags: [ SHF_ALLOC, SHF_EXECINSTR ]
+    Content: C3
+  - Name: .data
+    Type: SHT_PROGBITS
+    Flags: [ SHF_ALLOC, SHF_WRITE ]
+    Content: '0000'
+  - Name: .note.ia16.abi
+    Type: SHT_NOTE
+    AddressAlign: 4
+    Content: 050000000d000000010000004941313600000000494131362d4142493a302e3500000000
+  - Name: .rel.data
+    Type: SHT_REL
+    Link: .symtab
+    Info: .data
+    Relocations:
+      - Offset: 0
+        Symbol: segment
+        Type: R_386_SEG16
+Symbols:
+  - Name: entry
+    Section: .text
+    Binding: STB_GLOBAL
+  - Name: segment
+    Binding: STB_GLOBAL
+    Index: SHN_ABS
+    Value: 0x12340

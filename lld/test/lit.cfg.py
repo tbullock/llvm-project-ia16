@@ -41,6 +41,7 @@ config.substitutions.append(("%llvm_src_root", config.llvm_src_root))
 tool_patterns = [
     "llc",
     "llvm-as",
+    "llvm-cat",
     "llvm-cgdata",
     "llvm-mc",
     "llvm-nm",
@@ -79,6 +80,7 @@ llvm_config.feature_config(
                 "ARM": "arm",
                 "AVR": "avr",
                 "Hexagon": "hexagon",
+                "IA16": "ia16",
                 "LoongArch": "loongarch",
                 "Mips": "mips",
                 "MSP430": "msp430",

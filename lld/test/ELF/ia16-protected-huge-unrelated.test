@@ -1,0 +1,30 @@
+# IA16 relocation numbers must never affect another ELF machine.
+# RUN: yaml2obj %s -o %t.o
+# RUN: ld.lld -e 0 %t.o -o %t
+# RUN: llvm-readobj --hex-dump=.data %t | FileCheck %s
+# CHECK: 34120000
+--- !ELF
+FileHeader:
+  Class: ELFCLASS32
+  Data: ELFDATA2LSB
+  Type: ET_REL
+  Machine: EM_RISCV
+Sections:
+  - Name: .data
+    Type: SHT_PROGBITS
+    Flags: [ SHF_ALLOC, SHF_WRITE ]
+    Content: '00000000'
+  - Name: .rela.data
+    Type: SHT_RELA
+    Info: .data
+    Relocations:
+      - Offset: 0
+        Type: R_RISCV_SET32
+        Symbol: target
+        Addend: 0
+Symbols:
+  - Name: target
+    Type: STT_NOTYPE
+    Binding: STB_GLOBAL
+    Index: SHN_ABS
+    Value: 0x1234
